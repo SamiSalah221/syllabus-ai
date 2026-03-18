@@ -1,0 +1,300 @@
+(function () {
+  "use strict";
+
+  // Prevent double injection
+  if (document.getElementById("syllabusai-root")) return;
+
+  // --- Utility functions ---
+
+  function getCourseIdFromUrl() {
+    const match = window.location.pathname.match(/\/courses\/(\d+)/);
+    return match ? match[1] : null;
+  }
+
+  function getCourseName() {
+    // Try breadcrumb nav first
+    const breadcrumb = document.querySelector(
+      "#breadcrumbs .ellipsible:last-of-type"
+    );
+    if (breadcrumb && breadcrumb.textContent.trim()) {
+      return breadcrumb.textContent.trim();
+    }
+    // Fallback to page title
+    const title = document.title.replace(": ", " - ").split(" - ")[0];
+    return title || "Course";
+  }
+
+  async function fetchSyllabus(courseId) {
+    const resp = await fetch(`/courses/${courseId}/assignments/syllabus`);
+    if (!resp.ok) throw new Error(`Failed to load syllabus page: ${resp.status}`);
+    const html = await resp.text();
+
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, "text/html");
+
+    // Try multiple selectors for syllabus content
+    const syllabusEl =
+      doc.querySelector("#course_syllabus") ||
+      doc.querySelector(".syllabus_content") ||
+      doc.querySelector("#course_syllabus_body");
+
+    let syllabusText = "";
+    if (syllabusEl) {
+      syllabusText = syllabusEl.innerText || syllabusEl.textContent || "";
+    }
+
+    // Also grab assignment list from the page
+    const assignmentRows = doc.querySelectorAll(
+      ".syllabus_assignment .detail_list td.name"
+    );
+    const assignments = [];
+    assignmentRows.forEach((row) => {
+      const text = row.textContent.trim();
+      if (text) assignments.push(text);
+    });
+
+    if (assignments.length > 0) {
+      syllabusText +=
+        "\n\nAssignments and Events:\n" + assignments.join("\n");
+    }
+
+    return syllabusText.trim();
+  }
+
+  // --- Service worker communication ---
+
+  function sendToBackground(message) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage(message, (response) => {
+        resolve(response || { success: false, error: "No response" });
+      });
+    });
+  }
+
+  async function apiChat(courseId, question, sessionId) {
+    return sendToBackground({
+      type: "CHAT",
+      courseId: parseInt(courseId),
+      question,
+      sessionId,
+    });
+  }
+
+  async function apiIngest(courseId, courseName, syllabusText) {
+    return sendToBackground({
+      type: "INGEST",
+      courseId: parseInt(courseId),
+      courseName,
+      syllabusText,
+    });
+  }
+
+  async function apiHealthCheck() {
+    return sendToBackground({ type: "HEALTH_CHECK" });
+  }
+
+  // --- Chat widget ---
+
+  const courseId = getCourseIdFromUrl();
+  if (!courseId) return; // Not on a course page
+
+  const courseName = getCourseName();
+  const sessionId = `canvas-${courseId}-${Date.now()}`;
+  let isOpen = false;
+  let isIngested = false;
+  let isIngesting = false;
+
+  // Check if already ingested
+  chrome.storage.local.get([`ingested_${courseId}`], (result) => {
+    isIngested = !!result[`ingested_${courseId}`];
+  });
+
+  function createWidget() {
+    const root = document.createElement("div");
+    root.id = "syllabusai-root";
+    root.innerHTML = `
+      <button id="syllabusai-fab" title="Ask SyllabusAI about this course">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          <line x1="8" y1="7" x2="16" y2="7"/>
+          <line x1="8" y1="11" x2="14" y2="11"/>
+        </svg>
+      </button>
+      <div id="syllabusai-panel" class="syllabusai-hidden">
+        <div class="syllabusai-header">
+          <div class="syllabusai-header-text">
+            <span class="syllabusai-title">SyllabusAI</span>
+            <span class="syllabusai-course">${escapeHtml(courseName)}</span>
+          </div>
+          <button class="syllabusai-close" title="Close">&times;</button>
+        </div>
+        <div id="syllabusai-status"></div>
+        <div id="syllabusai-messages"></div>
+        <form id="syllabusai-input">
+          <input type="text" id="syllabusai-text" placeholder="Ask about your syllabus..." autocomplete="off" />
+          <button type="submit" id="syllabusai-send" title="Send">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+          </button>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(root);
+
+    // Event listeners
+    document.getElementById("syllabusai-fab").addEventListener("click", togglePanel);
+    document.querySelector(".syllabusai-close").addEventListener("click", togglePanel);
+    document.getElementById("syllabusai-input").addEventListener("submit", handleSubmit);
+  }
+
+  function togglePanel() {
+    const panel = document.getElementById("syllabusai-panel");
+    const fab = document.getElementById("syllabusai-fab");
+    isOpen = !isOpen;
+
+    if (isOpen) {
+      panel.classList.remove("syllabusai-hidden");
+      fab.classList.add("syllabusai-fab-hidden");
+      document.getElementById("syllabusai-text").focus();
+
+      // Auto-ingest on first open if not already done
+      if (!isIngested && !isIngesting) {
+        ingestCurrentCourse();
+      }
+    } else {
+      panel.classList.add("syllabusai-hidden");
+      fab.classList.remove("syllabusai-fab-hidden");
+    }
+  }
+
+  async function ingestCurrentCourse() {
+    isIngesting = true;
+    setStatus("loading", "Checking backend...");
+
+    const health = await apiHealthCheck();
+    if (!health.success) {
+      setStatus("error", "Backend is not running. Start the SyllabusAI server first.");
+      isIngesting = false;
+      return;
+    }
+
+    setStatus("loading", "Fetching syllabus from Canvas...");
+
+    try {
+      const syllabusText = await fetchSyllabus(courseId);
+      if (!syllabusText) {
+        setStatus("error", "No syllabus content found for this course.");
+        isIngesting = false;
+        return;
+      }
+
+      setStatus("loading", "Processing syllabus...");
+
+      const result = await apiIngest(courseId, courseName, syllabusText);
+      if (result.success) {
+        isIngested = true;
+        chrome.storage.local.set({ [`ingested_${courseId}`]: true });
+        setStatus("success", "Ready! Ask me anything about this course.");
+        setTimeout(() => setStatus("hidden", ""), 3000);
+      } else {
+        setStatus("error", result.error || "Failed to process syllabus.");
+      }
+    } catch (err) {
+      setStatus("error", "Failed to fetch syllabus: " + err.message);
+    }
+
+    isIngesting = false;
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const input = document.getElementById("syllabusai-text");
+    const question = input.value.trim();
+    if (!question) return;
+
+    input.value = "";
+    renderMessage("user", question);
+
+    if (!isIngested) {
+      renderMessage("assistant", "Please wait -- the syllabus is still being processed.");
+      return;
+    }
+
+    // Show typing indicator
+    const typingId = showTyping();
+
+    const result = await apiChat(courseId, question, sessionId);
+
+    removeTyping(typingId);
+
+    if (result.success) {
+      renderMessage("assistant", result.data.answer, result.data.sources);
+    } else {
+      renderMessage("assistant", "Sorry, something went wrong: " + (result.error || "Unknown error"));
+    }
+  }
+
+  function renderMessage(role, content, sources) {
+    const container = document.getElementById("syllabusai-messages");
+    const bubble = document.createElement("div");
+    bubble.className = `syllabusai-msg syllabusai-msg-${role}`;
+
+    let html = `<div class="syllabusai-msg-content">${escapeHtml(content)}</div>`;
+
+    if (sources && sources.length > 0) {
+      html += `<details class="syllabusai-sources"><summary>Sources (${sources.length})</summary>`;
+      sources.forEach((src) => {
+        html += `<div class="syllabusai-source">
+          <span class="syllabusai-source-type">${escapeHtml(src.source_type)}</span>
+          <span class="syllabusai-source-score">${src.score}</span>
+          <p>${escapeHtml(src.content)}</p>
+        </div>`;
+      });
+      html += `</details>`;
+    }
+
+    bubble.innerHTML = html;
+    container.appendChild(bubble);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function showTyping() {
+    const container = document.getElementById("syllabusai-messages");
+    const typing = document.createElement("div");
+    const id = "syllabusai-typing-" + Date.now();
+    typing.id = id;
+    typing.className = "syllabusai-msg syllabusai-msg-assistant syllabusai-typing";
+    typing.innerHTML = `<div class="syllabusai-msg-content"><span class="syllabusai-dots"><span>.</span><span>.</span><span>.</span></span></div>`;
+    container.appendChild(typing);
+    container.scrollTop = container.scrollHeight;
+    return id;
+  }
+
+  function removeTyping(id) {
+    const el = document.getElementById(id);
+    if (el) el.remove();
+  }
+
+  function setStatus(type, message) {
+    const status = document.getElementById("syllabusai-status");
+    if (type === "hidden") {
+      status.className = "syllabusai-status-hidden";
+      status.textContent = "";
+      return;
+    }
+    status.className = `syllabusai-status syllabusai-status-${type}`;
+    status.textContent = message;
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  // --- Initialize ---
+  createWidget();
+})();
