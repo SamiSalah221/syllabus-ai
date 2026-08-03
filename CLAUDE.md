@@ -56,39 +56,64 @@ eval harness first so there is an honest baseline, then Phase 3 changes retrieva
 (BM25 hybrid with reciprocal rank fusion, cross-encoder reranking, query condensing)
 and keeps only what the numbers justify.
 
-### The local Ollama install is fragmented and unreliable
+### The Ollama model store: fixed, but understand why it broke
 
-Models are spread across three directories on this machine, and inference crashes
-intermittently with `llama runner process has terminated`:
+**Resolved on 2026-08-03.** The canonical store is now `E:\models`, set as a persistent
+User environment variable, and `llama3.2` (the default in `src/config.py` and the
+README) is pulled there and verified working.
 
-| Store | Contents |
-|---|---|
-| `E:\models` (what the official app sets via `OLLAMA_MODELS`) | gemma4 8.95GB, supergemma4-26b 15.64GB |
-| `C:\Users\user\.ollama\models` (binary default) | llama3 and deepseek-r1 manifests, only 1.04GB of blobs |
-| `E:\Ollama\models` | llama3 manifest, 4.34GB blobs |
+The root cause is worth remembering, because the symptoms were baffling. Models were
+spread across three directories and which one Ollama used depended on how it was
+launched:
 
-Consequences seen in practice:
-- `llama3.2`, the default in `src/config.py` and the README quick start, is **not
-  pulled anywhere**, so the documented setup fails as written.
-- `llama3` in the binary-default store has its manifest but not its weights. It lists
-  fine in `/api/tags` and then fails inference with `"llama3" does not support chat`.
-- Starting `ollama serve` without `OLLAMA_MODELS` reads a different store than the
-  official app, so which models exist depends on how the server was launched.
+| Store | Contents | When it was used |
+|---|---|---|
+| `E:\models` | gemma4, supergemma4-26b, now llama3.2 | what the running server actually had |
+| `E:\Ollama\models` | llama3, 4.34GiB blobs | what the User env var pointed at |
+| `C:\Users\user\.ollama\models` | deepseek-r1 plus an **orphaned llama3 manifest** | the binary default when no env var is set |
 
-When verifying generation, confirm inference actually works before blaming the code:
+Two failure modes this produced:
+
+- A manifest can exist without its weights. Such a model lists normally in `/api/tags`
+  and then fails at inference with `"llama3" does not support chat` or
+  `llama runner process has terminated`. Listing a model is not evidence it works.
+- `ollama serve` launched from a shell without `OLLAMA_MODELS` read a different store
+  than the desktop app, so the same model name resolved differently between runs.
+
+Before blaming this codebase for a generation failure, confirm inference works:
 
 ```bash
 curl -s -m 120 http://localhost:11434/api/chat \
-  -d '{"model":"<model>","messages":[{"role":"user","content":"Reply with exactly: OK"}],"stream":false}'
+  -d '{"model":"llama3.2","messages":[{"role":"user","content":"Reply with exactly: OK"}],"stream":false}'
 ```
 
-Phase 1 adds a pluggable provider so a cloud API (Groq) can bypass this entirely.
+`E:\Ollama\models` and `C:\Users\user\.ollama\models` are now unused and hold roughly
+5.4GB between them. Sami can reclaim that by hand whenever he wants.
+
+Phase 1 still adds a pluggable provider so a cloud API (Groq) removes this whole class
+of problem from the demo path.
 
 ### Verification notes
 
 - Streamlit renders its radios and buttons as hidden inputs behind styled labels.
   Playwright clicks time out waiting for stability. Click through
   `browser_evaluate` instead, finding the element by text and calling `.click()`.
+- Playwright's `fill()` does **not** work on Streamlit inputs. It sets the DOM value,
+  but React never sees a change event, so the Python side keeps the old value: the
+  form looks filled in the browser and submits empty. Set values through the native
+  setter and dispatch the events yourself:
+
+  ```js
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  ```
+
+  Textareas commit on Ctrl+Enter or blur, so dispatch that too before clicking submit.
+- Expander bodies (`View sources`) do not appear in `document.body.innerText` even when
+  open. Assert on the API response for values like relevance scores, not the DOM.
 - API errors deliberately return generic messages. When debugging a 500, read the
   server log for the traceback; the response body will not tell you anything.
 
