@@ -1,4 +1,5 @@
 import logging
+from collections import OrderedDict
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,16 +19,37 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Wildcard origins and credentials are mutually exclusive per the CORS spec, and
+# no caller sends cookies to this API, so credentials stay off.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# In-memory conversation states (keyed by session_id)
-conversations: dict[str, ConversationState] = {}
+# In-memory conversation states, keyed by "session_id:course_id" and capped so a
+# long-running server cannot grow without bound.
+MAX_CONVERSATIONS = 200
+conversations: OrderedDict[str, ConversationState] = OrderedDict()
+
+
+def _get_conversation(session_id: str, course_id: int) -> ConversationState:
+    key = f"{session_id}:{course_id}"
+
+    if key in conversations:
+        conversations.move_to_end(key)
+        return conversations[key]
+
+    conversation = ConversationState(course_id=course_id)
+    conversations[key] = conversation
+
+    while len(conversations) > MAX_CONVERSATIONS:
+        evicted_key, _ = conversations.popitem(last=False)
+        logger.info(f"Evicted conversation {evicted_key} (cap {MAX_CONVERSATIONS})")
+
+    return conversation
 
 
 class ChatRequest(BaseModel):
@@ -61,9 +83,10 @@ def list_courses():
             for c in courses
         ]
     except ValueError as e:
+        # Configuration errors are safe to surface: they tell the user what to set.
         raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        logger.error(f"Failed to fetch courses: {e}")
+    except Exception:
+        logger.exception("Failed to fetch courses")
         raise HTTPException(status_code=500, detail="Failed to fetch courses from Canvas")
 
 
@@ -74,9 +97,9 @@ def ingest_text(request: IngestTextRequest):
             request.course_id, request.course_name, request.syllabus_text
         )
         return {"status": "success", "chunks_created": num_chunks}
-    except Exception as e:
-        logger.error(f"Text ingestion failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Ingestion failed: {e}")
+    except Exception:
+        logger.exception("Text ingestion failed")
+        raise HTTPException(status_code=500, detail="Ingestion failed")
 
 
 @app.post("/ingest/{course_id}")
@@ -91,9 +114,9 @@ def ingest(course_id: int):
         return {"status": "success", "chunks_created": num_chunks}
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Ingestion failed for course {course_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Ingestion failed: {e}")
+    except Exception:
+        logger.exception(f"Ingestion failed for course {course_id}")
+        raise HTTPException(status_code=500, detail="Ingestion failed")
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -104,12 +127,7 @@ def chat(request: ChatRequest):
             detail="No syllabus data found. Please ingest the course syllabus first.",
         )
 
-    # Get or create conversation state
-    if request.session_id not in conversations:
-        conversations[request.session_id] = ConversationState(
-            course_id=request.course_id
-        )
-    conversation = conversations[request.session_id]
+    conversation = _get_conversation(request.session_id, request.course_id)
 
     try:
         result = generate_answer(
@@ -128,9 +146,9 @@ def chat(request: ChatRequest):
                 for s in result.sources
             ],
         )
-    except Exception as e:
-        logger.error(f"Chat failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate answer: {e}")
+    except Exception:
+        logger.exception("Chat failed")
+        raise HTTPException(status_code=500, detail="Failed to generate answer")
 
 
 if __name__ == "__main__":

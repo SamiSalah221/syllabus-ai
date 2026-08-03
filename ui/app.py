@@ -84,7 +84,7 @@ with st.sidebar:
                     st.error(f"Ingestion failed: {e}")
 
     st.divider()
-    st.caption("Built with LangChain, ChromaDB, and OpenAI")
+    st.caption("Built with LangChain, ChromaDB, and Ollama")
 
 # --- Main: Chat interface ---
 course_id = st.session_state.get("active_course_id")

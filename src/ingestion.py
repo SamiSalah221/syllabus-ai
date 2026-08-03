@@ -1,26 +1,13 @@
 import logging
 
-from langchain_chroma import Chroma
 from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from src.canvas_client import SyllabusData, get_syllabus
-from src.config import CHUNK_OVERLAP, CHUNK_SIZE, DATA_DIR, EMBEDDING_MODEL
+from src.config import CHUNK_OVERLAP, CHUNK_SIZE
+from src.store import get_vector_store
 
 logger = logging.getLogger(__name__)
-
-
-def _get_embeddings() -> HuggingFaceEmbeddings:
-    return HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-
-
-def _get_vector_store(course_id: int) -> Chroma:
-    return Chroma(
-        collection_name=f"course_{course_id}",
-        embedding_function=_get_embeddings(),
-        persist_directory=str(DATA_DIR / "chroma"),
-    )
 
 
 def _build_documents(syllabus: SyllabusData) -> list[Document]:
@@ -71,6 +58,24 @@ def _chunk_documents(documents: list[Document]) -> list[Document]:
     return splitter.split_documents(documents)
 
 
+def _replace_course_chunks(course_id: int, chunks: list[Document]) -> int:
+    """Replace all stored chunks for one course with the given chunks."""
+    vector_store = get_vector_store(course_id)
+
+    # Clear existing data for this course before re-ingesting
+    try:
+        existing = vector_store.get()
+        if existing and existing["ids"]:
+            vector_store.delete(ids=existing["ids"])
+    except Exception as e:
+        logger.warning(f"Could not clear existing chunks for course {course_id}: {e}")
+
+    vector_store.add_documents(chunks)
+
+    logger.info(f"Successfully ingested {len(chunks)} chunks for course {course_id}")
+    return len(chunks)
+
+
 def ingest_course(course_id: int) -> int:
     logger.info(f"Ingesting course {course_id}")
 
@@ -84,20 +89,7 @@ def ingest_course(course_id: int) -> int:
 
     logger.info(f"Created {len(chunks)} chunks from {len(documents)} documents")
 
-    vector_store = _get_vector_store(course_id)
-
-    # Clear existing data for this course before re-ingesting
-    try:
-        existing = vector_store.get()
-        if existing and existing["ids"]:
-            vector_store.delete(ids=existing["ids"])
-    except Exception:
-        pass
-
-    vector_store.add_documents(chunks)
-
-    logger.info(f"Successfully ingested {len(chunks)} chunks for course {course_id}")
-    return len(chunks)
+    return _replace_course_chunks(course_id, chunks)
 
 
 def ingest_from_text(course_id: int, course_name: str, syllabus_text: str) -> int:
@@ -112,14 +104,4 @@ def ingest_from_text(course_id: int, course_name: str, syllabus_text: str) -> in
     documents = _build_documents(syllabus)
     chunks = _chunk_documents(documents)
 
-    vector_store = _get_vector_store(course_id)
-
-    try:
-        existing = vector_store.get()
-        if existing and existing["ids"]:
-            vector_store.delete(ids=existing["ids"])
-    except Exception:
-        pass
-
-    vector_store.add_documents(chunks)
-    return len(chunks)
+    return _replace_course_chunks(course_id, chunks)

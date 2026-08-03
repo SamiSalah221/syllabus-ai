@@ -1,39 +1,45 @@
+# Versions are pinned exactly so local, CI, and Docker builds resolve the same tree.
+# To upgrade: bump a pin, run the test suite and the retrieval evals, then commit.
+
 # Canvas LMS API
-canvasapi>=3.3.0
+canvasapi==3.4.0
 
 # RAG Framework
-langchain>=0.3.0
-langchain-community>=0.3.0
-langchain-huggingface>=0.1.0
-langchain-chroma>=0.2.0
+langchain==1.2.9
+langchain-core==1.2.9
+langchain-community==0.4.1
+langchain-huggingface==1.2.0
+langchain-chroma==1.1.0
+langchain-text-splitters==1.1.0
 
 # Vector Store
-chromadb>=0.5.0
+chromadb==1.5.0
 
 # Local LLM
-ollama>=0.4.0
+ollama==0.6.1
 
 # Local Embeddings
-sentence-transformers>=3.0.0
+sentence-transformers==5.2.2
 
 # API Server
-fastapi>=0.115.0
-uvicorn>=0.32.0
+fastapi==0.128.6
+uvicorn==0.40.0
 
 # Frontend
-streamlit>=1.40.0
+streamlit==1.54.0
+requests==2.32.5
 
 # Document Processing
-beautifulsoup4>=4.12.0
-pypdf>=5.0.0
+beautifulsoup4==4.14.3
+pypdf==6.7.0
 
 # Environment
-python-dotenv>=1.0.0
+python-dotenv==1.2.1
 
 # Testing
-pytest>=8.0.0
-pytest-asyncio>=0.24.0
-httpx>=0.27.0
+pytest==9.0.2
+pytest-asyncio==1.3.0
+httpx==0.28.1
 
 # Linting
-ruff>=0.7.0
+ruff==0.15.0

@@ -1,10 +1,8 @@
 import logging
 from dataclasses import dataclass
 
-from langchain_chroma import Chroma
-from langchain_huggingface import HuggingFaceEmbeddings
-
-from src.config import DATA_DIR, EMBEDDING_MODEL, RETRIEVAL_K
+from src.config import RETRIEVAL_K
+from src.store import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -17,20 +15,8 @@ class RetrievedChunk:
     metadata: dict
 
 
-def _get_embeddings() -> HuggingFaceEmbeddings:
-    return HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-
-
-def _get_vector_store(course_id: int) -> Chroma:
-    return Chroma(
-        collection_name=f"course_{course_id}",
-        embedding_function=_get_embeddings(),
-        persist_directory=str(DATA_DIR / "chroma"),
-    )
-
-
 def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> list[RetrievedChunk]:
-    vector_store = _get_vector_store(course_id)
+    vector_store = get_vector_store(course_id)
 
     results = vector_store.similarity_search_with_relevance_scores(question, k=k)
 
@@ -53,9 +39,11 @@ def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> lis
 
 
 def has_course_data(course_id: int) -> bool:
+    """Check whether any chunks are stored for a course without loading them all."""
     try:
-        vector_store = _get_vector_store(course_id)
-        existing = vector_store.get()
+        vector_store = get_vector_store(course_id)
+        existing = vector_store.get(limit=1)
         return bool(existing and existing["ids"])
-    except Exception:
+    except Exception as e:
+        logger.warning(f"Could not check stored data for course {course_id}: {e}")
         return False

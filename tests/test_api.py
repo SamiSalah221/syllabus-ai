@@ -73,6 +73,44 @@ def test_chat_no_data(mock_has_data):
     assert response.status_code == 404
 
 
+def test_get_conversation_reuses_state_per_session_and_course():
+    from src.api import _get_conversation, conversations
+
+    conversations.clear()
+
+    first = _get_conversation("session-a", 1)
+    again = _get_conversation("session-a", 1)
+    other_course = _get_conversation("session-a", 2)
+    other_session = _get_conversation("session-b", 1)
+
+    assert first is again
+    assert first is not other_course
+    assert first is not other_session
+    assert len(conversations) == 3
+
+    conversations.clear()
+
+
+def test_get_conversation_evicts_oldest_past_the_cap():
+    from src.api import MAX_CONVERSATIONS, _get_conversation, conversations
+
+    conversations.clear()
+
+    for i in range(MAX_CONVERSATIONS):
+        _get_conversation(f"session-{i}", 1)
+
+    # Touch the oldest so it is no longer the eviction candidate.
+    _get_conversation("session-0", 1)
+    _get_conversation("overflow-session", 1)
+
+    assert len(conversations) == MAX_CONVERSATIONS
+    assert "session-0:1" in conversations
+    assert "overflow-session:1" in conversations
+    assert "session-1:1" not in conversations
+
+    conversations.clear()
+
+
 @patch("src.api.ingest_from_text")
 def test_ingest_text(mock_ingest):
     mock_ingest.return_value = 5

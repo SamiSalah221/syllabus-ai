@@ -28,6 +28,11 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+.ruff_cache/
+.playwright-mcp/
+
+# Local staging area for files replaced or retired, purged by hand
+.trash/
 
 # Docker
 docker-compose.override.yml
