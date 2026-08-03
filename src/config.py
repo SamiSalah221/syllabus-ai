@@ -41,6 +41,21 @@ CHUNK_OVERLAP = 200
 # Retrieval
 RETRIEVAL_K = 5
 
+
+def _flag(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+# Chunks the dense search hands to the reranker. Wider than RETRIEVAL_K so a
+# chunk the embeddings rank poorly still gets read by the cross encoder.
+# Measured: 20 beats 5 on pooled hit@1, 0.862 against 0.831.
+CANDIDATE_K = int(os.getenv("CANDIDATE_K", "20"))
+
+# A cross encoder scores the question and chunk together instead of comparing two
+# independent embeddings, which is slower but much better at ranking.
+RERANK_ENABLED = _flag("RERANK_ENABLED", True)
+RERANK_MODEL = os.getenv("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+
 # Paths
 # SYLLABUSAI_DATA_DIR lets a separate workspace be used for evaluation runs and
 # for the hosted demo, so neither can disturb a real vector store.

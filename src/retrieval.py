@@ -2,7 +2,10 @@ import logging
 import warnings
 from dataclasses import dataclass
 
-from src.config import RETRIEVAL_K
+from langchain_core.documents import Document
+
+from src.config import CANDIDATE_K, RERANK_ENABLED, RETRIEVAL_K
+from src.ranking import rerank
 from src.store import get_vector_store
 
 logger = logging.getLogger(__name__)
@@ -16,7 +19,16 @@ class RetrievedChunk:
     metadata: dict
 
 
-def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> list[RetrievedChunk]:
+def _to_chunk(document: Document, score: float) -> RetrievedChunk:
+    return RetrievedChunk(
+        content=document.page_content,
+        source_type=document.metadata.get("source_type", "unknown"),
+        score=score,
+        metadata=document.metadata,
+    )
+
+
+def _dense_search(question: str, course_id: int, k: int) -> list[tuple[Document, float]]:
     vector_store = get_vector_store(course_id)
 
     with warnings.catch_warnings():
@@ -29,22 +41,35 @@ def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> lis
             message="Relevance scores must be between 0 and 1",
             category=UserWarning,
         )
-        results = vector_store.similarity_search_with_relevance_scores(question, k=k)
+        return vector_store.similarity_search_with_relevance_scores(question, k=k)
 
-    chunks = []
-    for doc, score in results:
-        chunks.append(
-            RetrievedChunk(
-                content=doc.page_content,
-                source_type=doc.metadata.get("source_type", "unknown"),
-                score=score,
-                metadata=doc.metadata,
-            )
-        )
+
+def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> list[RetrievedChunk]:
+    """Find the chunks most likely to answer a question.
+
+    Dense search casts a wide net, then a cross encoder reorders what it found.
+    Reranking is switchable so the evaluation harness can attribute the gain, and
+    so a deployment that cannot afford the extra CPU can turn it off.
+
+    The reported score is whatever ranked the results last: a reranker
+    probability when reranking is on, otherwise a cosine similarity.
+    """
+    candidate_k = max(CANDIDATE_K, k) if RERANK_ENABLED else k
+
+    dense_results = _dense_search(question, course_id, candidate_k)
+
+    if RERANK_ENABLED:
+        ranked = rerank(question, [doc for doc, _ in dense_results], k)
+        stage = "dense -> rerank"
+    else:
+        ranked = dense_results[:k]
+        stage = "dense"
+
+    chunks = [_to_chunk(doc, score) for doc, score in ranked]
 
     logger.info(
-        f"Retrieved {len(chunks)} chunks for question '{question[:50]}...' "
-        f"(course {course_id})"
+        f"Retrieved {len(chunks)} chunks for '{question[:50]}...' "
+        f"(course {course_id}, {stage})"
     )
     return chunks
 

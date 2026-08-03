@@ -43,18 +43,26 @@ Chroma fixes the metric **at collection creation time**. Changing this setting d
 nothing to collections that already exist: they must be re-ingested. `tests/test_store.py`
 locks the setting in so it cannot regress silently.
 
-### Retrieval quality is genuinely weak, and that is measured work, not a guess
+### Retrieval: what was measured and what shipped (Phase 3)
 
-With the cosine fix in place, "When is the midterm?" still ranks the course-description
-chunk above the chunk that actually contains "Midterm Exam: Wednesday, March 11, 2026".
-Two contributing causes: `CHUNK_SIZE = 1000` lumps Key Dates together with grading
-scale, late work, and attendance into one diluted embedding, and the description chunk
-matches "midterm" lexically via the grading breakdown line.
+Dense search alone ranked the course description above the chunk holding the actual
+midterm date. A cross encoder fixed it. Pooled hit@1 went 0.631 to 0.862, MRR 0.763
+to 0.916.
 
-Do **not** blind-tune chunk size or retrieval settings to fix this. Phase 2 builds the
-eval harness first so there is an honest baseline, then Phase 3 changes retrieval
-(BM25 hybrid with reciprocal rank fusion, cross-encoder reranking, query condensing)
-and keeps only what the numbers justify.
+**BM25 was implemented, measured, and deleted.** On its own it lifted pooled hit@1 to
+0.769, but combined with the reranker it changed nothing at all: dense plus rerank and
+dense plus BM25 plus rerank were identical on every metric to three decimals, at
+`CANDIDATE_K` of both 20 and 5. The reranker reads 20 candidates from a 25 chunk
+corpus, so it sees nearly everything regardless of how the candidates were ordered.
+Do not reintroduce hybrid search without a corpus large enough for candidate recall to
+be the bottleneck, and numbers showing it helps.
+
+Reranking costs roughly 12 ms to 660 ms per query on CPU. Acceptable against LLM
+generation time, but it is why `RERANK_ENABLED` exists.
+
+Still untried from the original plan: query condensing for follow up questions, and
+`bge-small-en-v1.5` embeddings. Both need multi turn cases in the golden set before
+they can be judged.
 
 ### The Ollama model store: fixed, but understand why it broke
 

@@ -1,14 +1,14 @@
 {
-  "_comment": "Floors that CI enforces on every push. Set from the measured baseline minus a small tolerance, so ordinary noise does not fail a build but a real regression does. Raise these when a retrieval change earns it.",
-  "_baseline": "evals/results/baseline_retrieval.json",
+  "_comment": "Floors that CI enforces on every push. Set from the measured result minus a small tolerance, so ordinary noise does not fail a build but a real regression does. Raise these when a retrieval change earns it.",
+  "_measured": "evals/results/rerank_retrieval.json, dense + cross encoder rerank",
   "within_course": {
-    "hit@1": 0.79,
-    "hit@3": 0.93,
-    "mrr": 0.86
+    "hit@1": 0.89,
+    "hit@3": 0.95,
+    "mrr": 0.92
   },
   "pooled": {
-    "hit@1": 0.57,
-    "hit@3": 0.83,
-    "mrr": 0.70
+    "hit@1": 0.81,
+    "hit@3": 0.94,
+    "mrr": 0.87
   }
 }

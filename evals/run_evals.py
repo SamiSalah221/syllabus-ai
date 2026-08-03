@@ -305,20 +305,27 @@ def stratified_sample(questions: list[GoldenQuestion], limit: int) -> list[Golde
 def print_deltas(current: dict, baseline_path: Path) -> None:
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
 
-    base_overall = baseline.get("retrieval", {}).get("overall")
-    cur_overall = current.get("retrieval", {}).get("overall")
-    if not base_overall or not cur_overall:
-        print("Baseline has no comparable retrieval section.")
-        return
+    print(f"\nChange vs {baseline_path.name} ({baseline.get('git_sha', 'unknown')})")
+    if baseline.get("label"):
+        print(f"  baseline was: {baseline['label']}")
 
-    print(f"\nChange vs {baseline_path.name} ({baseline.get('git_sha', 'unknown')}):")
-    for metric in ("hit@1", "hit@3", "hit@5", "mrr"):
-        delta = cur_overall[metric] - base_overall[metric]
-        arrow = "up" if delta > 0 else ("down" if delta < 0 else "same")
-        print(
-            f"  {metric:<6} {base_overall[metric]:.3f} -> {cur_overall[metric]:.3f} "
-            f"({delta:+.3f} {arrow})"
-        )
+    for section, title in (
+        ("retrieval", "within course"),
+        ("retrieval_pooled", "pooled"),
+    ):
+        base_overall = baseline.get(section, {}).get("overall")
+        cur_overall = current.get(section, {}).get("overall")
+        if not base_overall or not cur_overall:
+            continue
+
+        print(f"\n  {title}")
+        for metric in ("hit@1", "hit@3", "hit@5", "mrr"):
+            delta = cur_overall[metric] - base_overall[metric]
+            arrow = "up" if delta > 0 else ("down" if delta < 0 else "same")
+            print(
+                f"    {metric:<6} {base_overall[metric]:.3f} -> {cur_overall[metric]:.3f} "
+                f"({delta:+.3f} {arrow})"
+            )
 
 
 def main() -> int:

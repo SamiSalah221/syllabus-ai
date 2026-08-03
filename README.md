@@ -47,6 +47,7 @@ Canvas Course Page (*.instructure.com/courses/*)
 | RAG Framework | LangChain |
 | Vector Store | ChromaDB |
 | Embeddings | `all-MiniLM-L6-v2` (local, via sentence-transformers) |
+| Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` (local, CPU) |
 | LLM | Ollama locally, or any OpenAI compatible API (Groq, Gemini, OpenAI) |
 | Backend | FastAPI |
 | Frontend | Chrome Extension + Streamlit |
@@ -181,25 +182,51 @@ python -m evals.run_evals --mode retrieval --baseline evals/results/baseline_ret
 LLM_PROVIDER=openai_compat python -m evals.run_evals --mode e2e
 ```
 
-### Baseline results
-
-Naive dense retrieval: MiniLM embeddings, cosine distance, 1000 character chunks,
-top 5.
+### Results
 
 Two conditions are reported. Searching within one course is what the product does.
 Searching the whole corpus at once is harder, and it exists because a single syllabus
 only produces four to six chunks, so retrieving five of them is nearly free and
-hit@5 pins to 1.000 with no room to show whether a change helped.
+hit@5 pins to 1.000 with no room to show whether a change helped. The pooled numbers
+are the ones worth arguing about.
 
-| Condition | hit@1 | hit@3 | hit@5 | MRR |
+| Retrieval | Within course hit@1 | MRR | Pooled hit@1 | Pooled MRR |
 |---|---|---|---|---|
-| Within one course | 0.846 | 0.985 | 1.000 | 0.913 |
-| Whole corpus, 25 chunks | 0.631 | 0.892 | 0.969 | 0.763 |
+| Dense only, the starting point | 0.846 | 0.913 | 0.631 | 0.763 |
+| Dense plus BM25, fused with RRF | 0.908 | 0.943 | 0.769 | 0.853 |
+| **Dense plus cross encoder rerank** | **0.939** | **0.964** | **0.862** | **0.916** |
+| Dense plus BM25 plus rerank | 0.939 | 0.964 | 0.862 | 0.916 |
 
-Where it is weakest, pooled: grading questions at 0.500 hit@1 and logistics at 0.688.
-Both make sense. Grading questions ask about percentages that appear in several
-courses at once, and logistics questions ask about rooms and times that look alike
-across syllabi.
+What shipped is the third row. The fourth row is why.
+
+### BM25 was built, measured, and removed
+
+Hybrid search was a real gain on its own, pooled hit@1 from 0.631 to 0.769. Then the
+cross encoder went in on top of it and the numbers stopped moving: dense plus rerank
+and dense plus BM25 plus rerank scored **identically on every metric in both
+conditions**, down to three decimal places.
+
+The reason is that the reranker reads the top 20 candidates, and this corpus only has
+25 chunks. Whatever order the candidates arrive in, the cross encoder sees nearly all
+of them and sorts them itself. Narrowing the candidate pool to 5 to force a real
+choice did not separate the two either.
+
+So BM25 was removed along with its dependency, its cache, and its invalidation logic.
+It might well earn its place on a corpus large enough that candidate recall is the
+bottleneck, but that is a hypothesis, and shipping complexity on a hypothesis is how
+a codebase rots.
+
+### What reranking costs
+
+Retrieval goes from about 12 ms to about 660 ms per query on CPU, measured over
+repeated queries with the model already loaded. That is a large multiple and a small
+absolute number next to the seconds an LLM spends generating, so it is on by default.
+`RERANK_ENABLED=false` turns it off for a deployment that cannot spare the CPU, and
+`CANDIDATE_K` trades accuracy for time: 5 candidates instead of 20 costs 0.031 pooled
+hit@1 and reranks four times fewer pairs.
+
+Weakest slice, pooled: grading questions at 0.700 hit@1, where several courses all
+have a "Final Exam: 30 percent" line and the retriever has to pick the right course's.
 
 ### Answer quality
 
