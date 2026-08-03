@@ -51,9 +51,12 @@ class OllamaProvider:
 
     name = "ollama"
 
-    def __init__(self, model: str = LLM_MODEL, base_url: str = OLLAMA_BASE_URL):
-        self.model = model
-        self.base_url = base_url
+    # Config is read inside __init__, not bound as a default argument, so that
+    # settings are resolved when a provider is built rather than when this module
+    # is first imported.
+    def __init__(self, model: str | None = None, base_url: str | None = None):
+        self.model = model or LLM_MODEL
+        self.base_url = base_url or OLLAMA_BASE_URL
 
     def _client(self):
         import ollama
@@ -89,18 +92,19 @@ class OpenAICompatProvider:
 
     def __init__(
         self,
-        model: str = OPENAI_COMPAT_MODEL,
-        base_url: str = OPENAI_COMPAT_BASE_URL,
-        api_key: str = OPENAI_COMPAT_API_KEY,
+        model: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
     ):
-        if not api_key:
+        resolved_key = OPENAI_COMPAT_API_KEY if api_key is None else api_key
+        if not resolved_key:
             raise ValueError(
                 "OPENAI_COMPAT_API_KEY is not set. Add it to .env, or set "
                 "LLM_PROVIDER=ollama to generate locally instead."
             )
-        self.model = model
-        self.base_url = base_url
-        self._api_key = api_key
+        self.model = model or OPENAI_COMPAT_MODEL
+        self.base_url = base_url or OPENAI_COMPAT_BASE_URL
+        self._api_key = resolved_key
 
     def _client(self):
         from openai import OpenAI

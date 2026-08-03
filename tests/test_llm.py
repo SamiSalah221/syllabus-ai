@@ -24,6 +24,29 @@ def test_openai_compat_requires_an_api_key():
         OpenAICompatProvider(api_key="")
 
 
+@patch("src.llm.OPENAI_COMPAT_API_KEY", "")
+def test_openai_compat_fails_clearly_when_nothing_is_configured():
+    """A machine with no .env, such as CI, must get the actionable error.
+
+    Config is read inside __init__ rather than bound as a default argument, so
+    this patch takes effect. Binding it as a default made the check depend on
+    whatever was set when the module was first imported.
+    """
+    with pytest.raises(ValueError, match="LLM_PROVIDER=ollama"):
+        OpenAICompatProvider()
+
+
+@patch("src.llm.OPENAI_COMPAT_MODEL", "configured-model")
+@patch("src.llm.OPENAI_COMPAT_API_KEY", "configured-key")
+def test_openai_compat_reads_config_at_construction_time():
+    assert OpenAICompatProvider().model == "configured-model"
+
+
+@patch("src.llm.LLM_MODEL", "configured-local-model")
+def test_ollama_reads_config_at_construction_time():
+    assert OllamaProvider().model == "configured-local-model"
+
+
 def test_ollama_chat_returns_message_content():
     provider = OllamaProvider(model="llama3.2")
     client = MagicMock()
