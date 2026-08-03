@@ -117,6 +117,22 @@ of problem from the demo path.
 - API errors deliberately return generic messages. When debugging a 500, read the
   server log for the traceback; the response body will not tell you anything.
 
+### Provider and streaming notes (Phase 1)
+
+- Generation never imports a vendor SDK directly. It goes through `get_provider()`
+  in `src/llm.py`. Tests patch `src.generation.get_provider`, not `ollama`.
+- `get_provider()` is `lru_cache`d, so `LLM_PROVIDER` is read once per process.
+  Switching providers means restarting the server, which is why the eval harness
+  and the demo set it through the environment rather than at runtime.
+- `generate_answer_stream()` returns `(sources, generator)`. History is appended
+  only when the generator is exhausted, so an abandoned stream does not poison the
+  next turn.
+- In SSE, retrieval runs before the response body starts so its failures are real
+  HTTP errors. Once tokens flow the status is already sent, so later failures are
+  delivered as `{"type": "error"}` events. Clients must handle both.
+- Groq serves `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` among others.
+  Check `GET /openai/v1/models` before assuming a model id still exists.
+
 ## Conventions
 
 - No em dashes or en dashes anywhere: code, comments, commits, docs, UI copy. Use
