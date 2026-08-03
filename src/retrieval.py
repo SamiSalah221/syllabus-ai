@@ -1,4 +1,5 @@
 import logging
+import warnings
 from dataclasses import dataclass
 
 from src.config import RETRIEVAL_K
@@ -18,7 +19,17 @@ class RetrievedChunk:
 def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> list[RetrievedChunk]:
     vector_store = get_vector_store(course_id)
 
-    results = vector_store.similarity_search_with_relevance_scores(question, k=k)
+    with warnings.catch_warnings():
+        # LangChain warns when a relevance score falls outside 0 to 1. With cosine
+        # the score is a similarity in the range -1 to 1, so a chunk that is
+        # genuinely unrelated to the question scores slightly negative and the
+        # warning is a false alarm. See src/store.py for why cosine is required.
+        warnings.filterwarnings(
+            "ignore",
+            message="Relevance scores must be between 0 and 1",
+            category=UserWarning,
+        )
+        results = vector_store.similarity_search_with_relevance_scores(question, k=k)
 
     chunks = []
     for doc, score in results:

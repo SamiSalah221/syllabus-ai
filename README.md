@@ -153,6 +153,57 @@ You can try SyllabusAI without a Canvas account:
 | POST | `/chat` | Ask a question, get the whole answer at once |
 | POST | `/chat/stream` | Ask a question, get sources then answer tokens over SSE |
 
+## Evaluation
+
+Retrieval quality is measured, not asserted. A golden set of 71 questions spans five
+syllabi written to differ structurally: dense prose, a week by week table, a
+policy heavy online course, a lab course with a hard prerequisite on passing lab, and
+a sparse project based course.
+
+Every question carries the exact sentence from the syllabus that answers it. A
+retrieval is a hit when that sentence appears in a retrieved chunk, compared with
+whitespace and case normalized so line wrapping cannot cause a false miss. Six
+questions are deliberately unanswerable, because refusing to invent an answer is part
+of the job.
+
+The dataset validates itself before any measurement runs. If an evidence string does
+not appear verbatim in the syllabus it points at, the run aborts rather than quietly
+scoring a miss forever.
+
+```bash
+# Retrieval only. No LLM, no API key, runs on CPU. This is what CI gates on.
+python -m evals.run_evals --mode retrieval
+
+# Compare a change against a previous run
+python -m evals.run_evals --mode retrieval --baseline evals/results/baseline_retrieval.json
+
+# Add generated answers judged for faithfulness, correctness, and refusal
+LLM_PROVIDER=openai_compat python -m evals.run_evals --mode e2e
+```
+
+### Baseline results
+
+Naive dense retrieval: MiniLM embeddings, cosine distance, 1000 character chunks,
+top 5.
+
+Two conditions are reported. Searching within one course is what the product does.
+Searching the whole corpus at once is harder, and it exists because a single syllabus
+only produces four to six chunks, so retrieving five of them is nearly free and
+hit@5 pins to 1.000 with no room to show whether a change helped.
+
+| Condition | hit@1 | hit@3 | hit@5 | MRR |
+|---|---|---|---|---|
+| Within one course | 0.846 | 0.985 | 1.000 | 0.913 |
+| Whole corpus, 25 chunks | 0.631 | 0.892 | 0.969 | 0.763 |
+
+Where it is weakest, pooled: grading questions at 0.500 hit@1 and logistics at 0.688.
+Both make sense. Grading questions ask about percentages that appear in several
+courses at once, and logistics questions ask about rooms and times that look alike
+across syllabi.
+
+CI enforces floors from `evals/thresholds.json` on every push, so a change that
+quietly degrades retrieval fails the build rather than shipping.
+
 ## Choosing a model
 
 Generation sits behind a small provider interface (`src/llm.py`), so the rest of the

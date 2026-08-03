@@ -11,9 +11,17 @@ __pycache__/
 dist/
 build/
 
-# Vector store data
-data/
+# Vector store data. Contents are ignored rather than the directory itself,
+# because git cannot re-include anything beneath an excluded directory.
+data/*
 .chroma/
+
+# The evaluation corpus and golden questions are part of the project and must be
+# committed. The index built from them is disposable and rebuilt on every run.
+!data/eval/
+data/eval/*
+!data/eval/syllabi/
+!data/eval/golden.jsonl
 
 # IDE
 .vscode/

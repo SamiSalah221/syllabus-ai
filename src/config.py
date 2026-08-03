@@ -42,8 +42,10 @@ CHUNK_OVERLAP = 200
 RETRIEVAL_K = 5
 
 # Paths
-DATA_DIR = Path(__file__).parent.parent / "data"
-DATA_DIR.mkdir(exist_ok=True)
+# SYLLABUSAI_DATA_DIR lets a separate workspace be used for evaluation runs and
+# for the hosted demo, so neither can disturb a real vector store.
+DATA_DIR = Path(os.getenv("SYLLABUSAI_DATA_DIR", str(Path(__file__).parent.parent / "data")))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # API
 API_HOST = "0.0.0.0"

@@ -1,0 +1,98 @@
+CSE 310: Data Structures and Algorithms
+Spring 2026
+Section 12345, Tuesday and Thursday, 10:30 AM to 11:45 AM, Coor Hall 170
+
+Instructor: Dr. Amara Rivera
+Email: arivera@example.edu
+Office: Brickyard 420
+Office Hours: Tuesdays and Thursdays, 2:00 PM to 4:00 PM, or by appointment
+Teaching Assistant: Kevin Osei, kosei@example.edu, Wednesdays 1:00 PM to 3:00 PM
+
+Course Description
+
+This course covers the design, analysis, and implementation of fundamental data
+structures and algorithms. Topics include lists, stacks, queues, trees, heaps, hash
+tables, graphs, sorting algorithms, and asymptotic complexity analysis. Students will
+implement these structures from scratch in Java and reason formally about their
+running time and space requirements.
+
+Prerequisites
+
+CSE 205 with a grade of C or better. Students who have not passed CSE 205 will be
+administratively dropped during the first two weeks.
+
+Required Textbook
+
+Introduction to Algorithms, 4th Edition, by Cormen, Leiserson, Rivest, and Stein.
+The textbook is required. A copy is on reserve at Hayden Library for two hour
+checkout. The 3rd edition is acceptable but chapter numbering differs.
+
+Grading Breakdown
+
+Programming Assignments: 30 percent
+Midterm Exam: 25 percent
+Final Exam: 30 percent
+Quizzes: 10 percent
+Participation: 5 percent
+
+Grading Scale
+
+A+ is 97 to 100, A is 93 to 96, A minus is 90 to 92
+B plus is 87 to 89, B is 83 to 86, B minus is 80 to 82
+C plus is 77 to 79, C is 70 to 76
+D is 60 to 69, E is below 60
+
+Grades are not curved. There is no extra credit in this course.
+
+Key Dates
+
+Midterm Exam: Wednesday, March 11, 2026, during class time
+Final Exam: Monday, May 4, 2026, 9:50 AM to 11:40 AM, Coor Hall 170
+Spring Break: March 8 through March 15, 2026, no class meetings
+Last day to withdraw with a W: April 3, 2026
+No class on Monday, January 19, 2026, for Martin Luther King Jr. Day
+
+Programming Assignments
+
+There are six programming assignments, each worth 5 percent of the final grade.
+Assignments are submitted through Gradescope and are due at 11:59 PM on the posted
+due date. Autograder feedback is available immediately, and you may resubmit as many
+times as you like before the deadline.
+
+Late Work Policy
+
+Late programming assignments lose 10 percent per day, up to a maximum of three days
+late. After three days, late work receives no credit. Each student has one free 48
+hour extension per semester, which must be requested by email before the original
+deadline. The free extension may not be used on the final project.
+
+Quizzes
+
+Ten quizzes are given at the start of class on Thursdays. The lowest two quiz scores
+are dropped. Missed quizzes cannot be made up, which is what the two dropped scores
+are meant to cover.
+
+Exam Policy
+
+Both exams are closed book and closed notes. You may bring one handwritten page of
+notes, both sides, to the final exam only. Calculators are not permitted because no
+exam question requires arithmetic beyond what you can do by hand.
+
+Academic Integrity
+
+All submitted work must be your own. You may discuss general approaches with
+classmates, but you may not look at or copy another student's code. Use of AI code
+generation tools on programming assignments is not permitted unless an assignment
+explicitly states otherwise. All submissions are checked with MOSS. Violations are
+reported to the Dean of Students and result in a grade of E for the course.
+
+Attendance
+
+Attendance is not taken and does not directly affect your grade. Participation points
+are earned through in class exercises, which cannot be made up if you are absent.
+
+Accommodations
+
+Students with documented disabilities should contact Student Accessibility and
+Inclusive Learning Services. Bring your accommodation letter to office hours within
+the first three weeks so arrangements can be made before the first exam.

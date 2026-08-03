@@ -92,16 +92,24 @@ def ingest_course(course_id: int) -> int:
     return _replace_course_chunks(course_id, chunks)
 
 
-def ingest_from_text(course_id: int, course_name: str, syllabus_text: str) -> int:
-    """Ingest syllabus from raw text (for demo/testing without Canvas)."""
+def chunk_syllabus_text(
+    course_id: int, course_name: str, syllabus_text: str
+) -> list[Document]:
+    """Turn raw syllabus text into the chunks that would be stored for it.
+
+    Exposed so the evaluation harness can build alternative indexes using exactly
+    the chunking that production uses, rather than reimplementing it.
+    """
     syllabus = SyllabusData(
         course_id=course_id,
         course_name=course_name,
         syllabus_text=syllabus_text,
         assignments=[],
     )
+    return _chunk_documents(_build_documents(syllabus))
 
-    documents = _build_documents(syllabus)
-    chunks = _chunk_documents(documents)
 
+def ingest_from_text(course_id: int, course_name: str, syllabus_text: str) -> int:
+    """Ingest syllabus from raw text (for demo/testing without Canvas)."""
+    chunks = chunk_syllabus_text(course_id, course_name, syllabus_text)
     return _replace_course_chunks(course_id, chunks)

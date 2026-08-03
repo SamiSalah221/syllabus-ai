@@ -1,0 +1,86 @@
+MAT 267: Calculus for Engineers III
+Fall 2026
+MWF 9:15 AM to 10:05 AM, Physical Sciences H150
+
+Instructor: Dr. Lian Vasquez
+Email: lvasquez@example.edu
+Office Hours: Mondays 11:00 AM to 12:30 PM and Wednesdays 3:00 PM to 4:00 PM, PSA 738
+
+Course Description
+
+Multivariable calculus for engineering students. Vectors, partial derivatives,
+multiple integrals, line and surface integrals, Green's Theorem, Stokes' Theorem, and
+the Divergence Theorem.
+
+Required Materials
+
+Calculus: Early Transcendentals, 9th Edition, by Stewart. An access code for WebAssign
+is required and is bundled with new textbooks. A standalone access code costs about
+sixty dollars. A graphing calculator is recommended but not required.
+
+Weekly Schedule
+
+Week 1, August 24: Three dimensional coordinate systems, vectors
+Week 2, August 31: Dot and cross products, lines and planes
+Week 3, September 7: Vector functions, arc length, curvature
+Week 4, September 14: Functions of several variables, limits
+Week 5, September 21: Partial derivatives, chain rule
+Week 6, September 28: Directional derivatives, gradient vector
+Week 7, October 5: Maximum and minimum values, Lagrange multipliers
+Week 8, October 12: Exam 1 review and Exam 1
+Week 9, October 19: Double integrals over rectangles and general regions
+Week 10, October 26: Double integrals in polar coordinates
+Week 11, November 2: Triple integrals, cylindrical and spherical coordinates
+Week 12, November 9: Vector fields, line integrals
+Week 13, November 16: Fundamental Theorem for line integrals, Green's Theorem
+Week 14, November 23: Thanksgiving break, no class Wednesday or Friday
+Week 15, November 30: Curl and divergence, surface integrals
+Week 16, December 7: Stokes' Theorem, Divergence Theorem, final review
+
+Examinations
+
+Exam 1: Friday, October 16, 2026, during class
+Exam 2: Friday, November 20, 2026, during class
+Final Exam: Wednesday, December 16, 2026, 7:30 AM to 9:20 AM
+
+The final exam is cumulative. The final exam time is set by the university registrar
+and cannot be changed for individual students. Do not book travel before December 16.
+
+Grade Components
+
+WebAssign Homework: 15 percent
+Written Problem Sets: 10 percent
+Exam 1: 20 percent
+Exam 2: 20 percent
+Final Exam: 35 percent
+
+Letter grades are assigned on a straight scale: 90 and above is an A, 80 to 89 is a B,
+70 to 79 is a C, 60 to 69 is a D, below 60 is an E. The instructor reserves the right
+to lower these cutoffs but will never raise them.
+
+Homework Policy
+
+WebAssign homework is due Sundays at 11:59 PM. WebAssign allows five submission
+attempts per question. No late WebAssign homework is accepted under any circumstance,
+because solutions post automatically at the deadline. The two lowest homework scores
+are dropped to account for illness and technical problems.
+
+Written problem sets are due in class on Fridays. Late written problem sets are
+accepted until the following Monday at 5:00 PM with a 20 percent penalty.
+
+Makeup Exam Policy
+
+Makeup exams are given only for documented emergencies or university sanctioned
+travel. You must notify the instructor before the exam whenever possible. A makeup
+exam will be a different exam and may be oral.
+
+Collaboration
+
+You are encouraged to work together on homework. You must write up your own
+solutions in your own words. Exams are strictly individual.
+
+Tutoring
+
+Free drop in tutoring is available in the Math Community Center, PSA 116, Monday
+through Thursday from 9:00 AM to 6:00 PM and Friday from 9:00 AM to 3:00 PM.
+No appointment is needed.

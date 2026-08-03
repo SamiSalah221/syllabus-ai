@@ -93,6 +93,30 @@ curl -s -m 120 http://localhost:11434/api/chat \
 Phase 1 still adds a pluggable provider so a cloud API (Groq) removes this whole class
 of problem from the demo path.
 
+### Evaluation harness (Phase 2)
+
+- `python -m evals.run_evals --mode retrieval` needs no LLM and no key. It is what CI
+  gates on, via floors in `evals/thresholds.json`.
+- The golden set validates itself. Every answerable question carries the verbatim
+  sentence that answers it, and the run aborts if any evidence string is not found in
+  its syllabus. A typo there would otherwise depress every score forever and look
+  like a retrieval problem.
+- **hit@5 within a single course is saturated at 1.000 and is not a useful signal.**
+  A syllabus produces only four to six chunks at `CHUNK_SIZE = 1000`, so retrieving
+  five returns nearly the whole document. That is why a pooled condition exists, where
+  every question searches all 25 chunks from all five syllabi at once. Quote the
+  pooled numbers when a change needs to prove itself, and treat within course hit@1
+  and MRR as the secondary signal.
+- Evals write to `data/eval/workspace`, redirected through `SYLLABUSAI_DATA_DIR`,
+  which is set before any `src` import in `run_evals.py`. Never let an eval touch
+  `data/chroma`.
+- `.gitignore` uses `data/*` rather than `data/`, because git cannot re-include a
+  path beneath an excluded directory. The corpus and golden set are committed, both
+  vector stores are not.
+- Chroma has thrown `Error creating hnsw segment reader: Nothing found on disk` once,
+  right after the workspace was deleted and rebuilt. It did not reproduce. If it
+  happens, delete `data/eval/workspace` and run again.
+
 ### Verification notes
 
 - Streamlit renders its radios and buttons as hidden inputs behind styled labels.

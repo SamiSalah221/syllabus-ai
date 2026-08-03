@@ -1,0 +1,14 @@
+{
+  "_comment": "Floors that CI enforces on every push. Set from the measured baseline minus a small tolerance, so ordinary noise does not fail a build but a real regression does. Raise these when a retrieval change earns it.",
+  "_baseline": "evals/results/baseline_retrieval.json",
+  "within_course": {
+    "hit@1": 0.79,
+    "hit@3": 0.93,
+    "mrr": 0.86
+  },
+  "pooled": {
+    "hit@1": 0.57,
+    "hit@3": 0.83,
+    "mrr": 0.70
+  }
+}

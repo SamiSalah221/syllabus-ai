@@ -1,0 +1,76 @@
+CSE 360: Introduction to Software Engineering
+Spring 2026
+
+Instructor: Dr. Tobias Lindqvist (tlindqvist@example.edu)
+Class: Tuesday 4:30 PM to 7:15 PM, Santa Catalina Hall 141
+Office Hours: by appointment, scheduled through the link in Canvas
+
+This course is project based. Most of your grade comes from work done in a team of
+four or five students over the full semester.
+
+Team Project
+
+Teams are assigned in week two based on a skills survey. You do not choose your team,
+because industry does not let you choose your team either. Team changes are not
+permitted after week three.
+
+The project is delivered in four increments:
+
+Increment 1, requirements and user stories, due February 10, 2026
+Increment 2, architecture and design, due March 3, 2026
+Increment 3, working prototype, due April 7, 2026
+Increment 4, final delivery and presentation, due April 28, 2026
+
+Each increment is worth 15 percent of the course grade, for 60 percent total.
+
+Individual Work
+
+Weekly standup notes: 10 percent
+Peer evaluations: 10 percent
+Final individual reflection: 5 percent
+Midterm exam: 15 percent
+
+Midterm Exam: Tuesday, March 24, 2026, in class
+
+There is no final exam. The final presentation replaces it.
+
+Peer Evaluation and Individual Adjustment
+
+At the end of each increment, every team member privately evaluates every other
+member. These evaluations adjust individual grades by up to 20 percent in either
+direction from the team score. A student who does not contribute can fail while the
+rest of the team earns an A. A student carrying a struggling team can earn above the
+team score.
+
+This is the mechanism that makes group work fair, and it is used seriously.
+
+Tooling
+
+All work happens in a GitHub repository provided by the instructor. Commits are the
+record of who did what, so commit under your own account and commit often. A team
+member with no commits and no standup notes has no evidence of contribution during
+peer evaluation disputes.
+
+Standup Notes
+
+Post three sentences to your team channel every Monday by noon: what you finished
+last week, what you are doing this week, and what is blocking you. Missing standups
+are the single most common reason students lose points in this course.
+
+Late Policy
+
+Increments may be submitted up to one week late for a 15 percent penalty. Beyond one
+week, an increment receives zero. There are no individual extensions on team work,
+since an extension for one member is an extension for the whole team.
+
+Attendance
+
+Class time after week three is largely team working time with the instructor
+circulating. Attendance is not graded directly, but your team will notice.
+
+Academic Integrity
+
+You may use any open source library, and you may use AI assistants. You must be able
+to explain every line of code your team submits. During the final presentation, the
+instructor will select code at random and ask the author to explain it. Inability to
+explain your own submission is treated as an integrity violation.
