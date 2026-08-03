@@ -1,6 +1,6 @@
 # SyllabusAI
 
-> Never read a syllabus again -- just ask SyllabusAI.
+> Never read a syllabus again. Just ask SyllabusAI.
 
 A RAG-powered chatbot that connects to **Canvas LMS**, ingests your course syllabi, and lets you ask natural language questions like:
 
@@ -11,7 +11,12 @@ A RAG-powered chatbot that connects to **Canvas LMS**, ingests your course sylla
 
 Instead of digging through a 15-page PDF or emailing your professor, just ask.
 
-**Runs 100% locally** -- no API keys, no cloud services, no data leaves your machine.
+**Local by default.** No API keys, no cloud services, nothing leaves your machine.
+If you would rather not run a model on your own hardware, point it at any
+OpenAI compatible API instead and change nothing else.
+
+Answers stream token by token, so you start reading before the model has finished
+thinking.
 
 <!-- ![Demo GIF](demo.gif) -->
 
@@ -42,7 +47,7 @@ Canvas Course Page (*.instructure.com/courses/*)
 | RAG Framework | LangChain |
 | Vector Store | ChromaDB |
 | Embeddings | `all-MiniLM-L6-v2` (local, via sentence-transformers) |
-| LLM | Ollama (`llama3.2` by default) |
+| LLM | Ollama locally, or any OpenAI compatible API (Groq, Gemini, OpenAI) |
 | Backend | FastAPI |
 | Frontend | Chrome Extension + Streamlit |
 | CI/CD | GitHub Actions |
@@ -96,7 +101,7 @@ streamlit run ui/app.py
 
 ## Chrome Extension (Recommended)
 
-The Chrome extension injects a chat widget directly into Canvas LMS course pages -- no need to switch tabs.
+The Chrome extension injects a chat widget directly into Canvas LMS course pages, so there is no need to switch tabs.
 
 ### Install the Extension
 
@@ -113,7 +118,7 @@ The Chrome extension injects a chat widget directly into Canvas LMS course pages
 4. The extension auto-fetches and ingests the course syllabus on first open
 5. Ask questions about your syllabus directly within Canvas
 
-**No Canvas API token needed** -- the extension uses your existing Canvas session to fetch the syllabus.
+**No Canvas API token needed.** The extension uses your existing Canvas session to fetch the syllabus.
 
 Click the extension icon in the toolbar to configure the backend URL or check connection status.
 
@@ -145,19 +150,55 @@ You can try SyllabusAI without a Canvas account:
 | GET | `/courses` | List Canvas courses |
 | POST | `/ingest/{course_id}` | Ingest syllabus from Canvas |
 | POST | `/ingest/text` | Ingest pasted syllabus text |
-| POST | `/chat` | Ask a question |
+| POST | `/chat` | Ask a question, get the whole answer at once |
+| POST | `/chat/stream` | Ask a question, get sources then answer tokens over SSE |
 
-## Using a different model
+## Choosing a model
 
-You can use any Ollama model by setting `OLLAMA_MODEL` in your `.env`:
+Generation sits behind a small provider interface (`src/llm.py`), so the rest of the
+code never knows which backend is answering. Two are built in.
+
+### Local, through Ollama (the default)
+
+Nothing leaves your machine. Set the model in `.env`:
 
 ```bash
-# Examples:
+LLM_PROVIDER=ollama
 OLLAMA_MODEL=llama3.2       # Default, 3B params, fast
-OLLAMA_MODEL=llama3.1       # 8B params, better quality
-OLLAMA_MODEL=mistral        # 7B params, good alternative
-OLLAMA_MODEL=phi3           # 3.8B params, lightweight
+# OLLAMA_MODEL=llama3.1     # 8B params, better answers
+# OLLAMA_MODEL=mistral      # 7B params, good alternative
+# OLLAMA_MODEL=phi3         # 3.8B params, lightweight
 ```
+
+### Any OpenAI compatible API
+
+Useful when you want better answers than your laptop can produce, or when you are
+running this somewhere without a GPU. Groq has a free tier and is the default host.
+
+```bash
+LLM_PROVIDER=openai_compat
+OPENAI_COMPAT_BASE_URL=https://api.groq.com/openai/v1
+OPENAI_COMPAT_API_KEY=your_key_here
+OPENAI_COMPAT_MODEL=llama-3.3-70b-versatile
+```
+
+The same settings work for Gemini or OpenAI: change the base URL, the key, and the
+model name.
+
+## Streaming
+
+`POST /chat/stream` returns server sent events. Sources arrive first, so citations
+can render before a single word of the answer exists, then tokens follow.
+
+```
+data: {"type": "sources", "sources": [...]}
+data: {"type": "token", "content": "The"}
+data: {"type": "token", "content": " final"}
+data: [DONE]
+```
+
+The Streamlit UI and the Chrome extension both consume this and fall back to `/chat`
+if streaming is unavailable.
 
 ## Getting a Canvas API Token
 

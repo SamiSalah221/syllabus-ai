@@ -9,6 +9,11 @@ load_dotenv()
 CANVAS_API_URL = os.getenv("CANVAS_API_URL", "")
 CANVAS_API_KEY = os.getenv("CANVAS_API_KEY", "")
 
+# LLM provider: "ollama" runs locally and is the default so the project works
+# with no API keys. "openai_compat" targets any OpenAI-compatible endpoint
+# (Groq, Gemini, OpenAI itself) and is what the hosted demo uses.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+
 # Ollama
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
@@ -18,6 +23,16 @@ EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 # LLM (local, runs via Ollama)
 LLM_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
 LLM_TEMPERATURE = 0.1
+
+# OpenAI-compatible provider
+OPENAI_COMPAT_BASE_URL = os.getenv("OPENAI_COMPAT_BASE_URL", "https://api.groq.com/openai/v1")
+OPENAI_COMPAT_API_KEY = os.getenv("OPENAI_COMPAT_API_KEY", "")
+OPENAI_COMPAT_MODEL = os.getenv("OPENAI_COMPAT_MODEL", "llama-3.3-70b-versatile")
+
+
+def active_model_name() -> str:
+    """The model that the configured provider will actually use."""
+    return OPENAI_COMPAT_MODEL if LLM_PROVIDER == "openai_compat" else LLM_MODEL
 
 # Chunking
 CHUNK_SIZE = 1000

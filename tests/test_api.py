@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -71,6 +72,79 @@ def test_chat_no_data(mock_has_data):
         json={"question": "When is the midterm?", "course_id": 999},
     )
     assert response.status_code == 404
+
+
+def _parse_sse(text):
+    """Return the decoded event payloads from an SSE response body."""
+    events = []
+    for line in text.splitlines():
+        if not line.startswith("data: "):
+            continue
+        payload = line[len("data: ") :]
+        events.append("[DONE]" if payload == "[DONE]" else json.loads(payload))
+    return events
+
+
+@patch("src.api.has_course_data")
+@patch("src.api.generate_answer_stream")
+def test_chat_stream_emits_sources_then_tokens_then_done(mock_stream, mock_has_data):
+    mock_has_data.return_value = True
+
+    source = MagicMock()
+    source.content = "Final exam: May 4, 2026"
+    source.source_type = "syllabus"
+    source.score = 0.8123
+    mock_stream.return_value = ([source], iter(["The final ", "is May 4."]))
+
+    response = client.post(
+        "/chat/stream",
+        json={"question": "When is the final?", "course_id": 1},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+    events = _parse_sse(response.text)
+
+    assert events[0]["type"] == "sources"
+    assert events[0]["sources"][0]["source_type"] == "syllabus"
+    assert events[0]["sources"][0]["score"] == 0.812  # rounded for display
+    assert [e["content"] for e in events[1:-1]] == ["The final ", "is May 4."]
+    assert events[-1] == "[DONE]"
+
+
+@patch("src.api.has_course_data")
+def test_chat_stream_404_without_course_data(mock_has_data):
+    mock_has_data.return_value = False
+
+    response = client.post(
+        "/chat/stream",
+        json={"question": "When is the final?", "course_id": 999},
+    )
+    assert response.status_code == 404
+
+
+@patch("src.api.has_course_data")
+@patch("src.api.generate_answer_stream")
+def test_chat_stream_reports_mid_stream_failure_as_event(mock_stream, mock_has_data):
+    mock_has_data.return_value = True
+
+    def exploding():
+        yield "partial"
+        raise RuntimeError("provider died")
+
+    mock_stream.return_value = ([], exploding())
+
+    response = client.post(
+        "/chat/stream",
+        json={"question": "When is the final?", "course_id": 1},
+    )
+
+    # Headers are already sent, so the failure arrives as an error event.
+    assert response.status_code == 200
+    events = _parse_sse(response.text)
+    assert any(e != "[DONE]" and e.get("type") == "error" for e in events)
+    assert events[-1] == "[DONE]"
 
 
 def test_get_conversation_reuses_state_per_session_and_course():

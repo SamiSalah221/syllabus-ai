@@ -1,9 +1,9 @@
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-import ollama
-
-from src.config import LLM_MODEL, LLM_TEMPERATURE, OLLAMA_BASE_URL
+from src.config import LLM_TEMPERATURE, active_model_name
+from src.llm import get_provider
 from src.retrieval import RetrievedChunk, retrieve_context
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ class ChatMessage:
 class ChatResponse:
     answer: str
     sources: list[RetrievedChunk]
-    model: str = LLM_MODEL
+    model: str = field(default_factory=active_model_name)
 
 
 @dataclass
@@ -57,21 +57,16 @@ def _format_context(chunks: list[RetrievedChunk]) -> str:
     return "\n\n".join(parts)
 
 
-def generate_answer(
+NO_DATA_ANSWER = (
+    "No syllabus data found for this course. Please ingest the syllabus first."
+)
+
+
+def _build_messages(
     question: str,
-    course_id: int,
-    conversation: ConversationState | None = None,
-) -> ChatResponse:
-    chunks = retrieve_context(question, course_id)
-
-    if not chunks:
-        return ChatResponse(
-            answer="No syllabus data found for this course. Please ingest the syllabus first.",
-            sources=[],
-        )
-
-    context = _format_context(chunks)
-
+    chunks: list[RetrievedChunk],
+    conversation: ConversationState | None,
+) -> list[dict]:
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
     if conversation:
@@ -80,23 +75,73 @@ def generate_answer(
     messages.append(
         {
             "role": "user",
-            "content": f"Context from syllabus:\n{context}\n\nStudent Question: {question}",
+            "content": (
+                f"Context from syllabus:\n{_format_context(chunks)}\n\n"
+                f"Student Question: {question}"
+            ),
         }
     )
+    return messages
 
-    client = ollama.Client(host=OLLAMA_BASE_URL)
-    response = client.chat(
-        model=LLM_MODEL,
-        messages=messages,
-        options={"temperature": LLM_TEMPERATURE},
-    )
 
-    answer = response.message.content
-
+def _record_exchange(
+    conversation: ConversationState | None, question: str, answer: str
+) -> None:
     if conversation:
         conversation.add_message("user", question)
         conversation.add_message("assistant", answer)
 
+
+def generate_answer(
+    question: str,
+    course_id: int,
+    conversation: ConversationState | None = None,
+) -> ChatResponse:
+    chunks = retrieve_context(question, course_id)
+
+    if not chunks:
+        return ChatResponse(answer=NO_DATA_ANSWER, sources=[])
+
+    messages = _build_messages(question, chunks, conversation)
+    answer = get_provider().chat(messages, temperature=LLM_TEMPERATURE)
+
+    _record_exchange(conversation, question, answer)
+
     logger.info(f"Generated answer for '{question[:50]}...' using {len(chunks)} sources")
 
     return ChatResponse(answer=answer, sources=chunks)
+
+
+def generate_answer_stream(
+    question: str,
+    course_id: int,
+    conversation: ConversationState | None = None,
+) -> tuple[list[RetrievedChunk], Iterator[str]]:
+    """Retrieve once, then stream the answer.
+
+    Returns the sources immediately alongside a generator of answer fragments, so
+    a caller can show citations before generation finishes. Conversation history
+    is recorded once the stream is fully consumed.
+    """
+    chunks = retrieve_context(question, course_id)
+
+    if not chunks:
+        def _no_data() -> Iterator[str]:
+            yield NO_DATA_ANSWER
+
+        return [], _no_data()
+
+    messages = _build_messages(question, chunks, conversation)
+
+    def _stream() -> Iterator[str]:
+        pieces: list[str] = []
+        for piece in get_provider().stream(messages, temperature=LLM_TEMPERATURE):
+            pieces.append(piece)
+            yield piece
+
+        _record_exchange(conversation, question, "".join(pieces))
+        logger.info(
+            f"Streamed answer for '{question[:50]}...' using {len(chunks)} sources"
+        )
+
+    return chunks, _stream()

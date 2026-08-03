@@ -80,6 +80,50 @@
     });
   }
 
+  // Streams an answer over a long-lived port, invoking onToken as text arrives.
+  // Resolves with the sources, or rejects so the caller can fall back to apiChat.
+  function apiChatStream(courseId, question, sessionId, onToken, onSources) {
+    return new Promise((resolve, reject) => {
+      let port;
+      try {
+        port = chrome.runtime.connect({ name: "syllabusai-chat" });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+
+      let receivedAnything = false;
+      let sources = [];
+
+      port.onMessage.addListener((msg) => {
+        if (msg.type === "sources") {
+          sources = msg.sources || [];
+          onSources(sources);
+        } else if (msg.type === "token") {
+          receivedAnything = true;
+          onToken(msg.content);
+        } else if (msg.type === "done") {
+          port.disconnect();
+          receivedAnything ? resolve(sources) : reject(new Error("empty stream"));
+        } else if (msg.type === "error") {
+          port.disconnect();
+          reject(new Error(msg.error || "stream failed"));
+        }
+      });
+
+      port.onDisconnect.addListener(() => {
+        if (!receivedAnything) reject(new Error("port closed"));
+      });
+
+      port.postMessage({
+        type: "CHAT_STREAM",
+        courseId: parseInt(courseId),
+        question,
+        sessionId,
+      });
+    });
+  }
+
   async function apiIngest(courseId, courseName, syllabusText) {
     return sendToBackground({
       type: "INGEST",
@@ -219,22 +263,103 @@
     renderMessage("user", question);
 
     if (!isIngested) {
-      renderMessage("assistant", "Please wait -- the syllabus is still being processed.");
+      renderMessage("assistant", "Please wait, the syllabus is still being processed.");
       return;
     }
 
     // Show typing indicator
     const typingId = showTyping();
 
-    const result = await apiChat(courseId, question, sessionId);
+    let bubble = null;
+    let answer = "";
 
-    removeTyping(typingId);
+    const appendToken = (token) => {
+      if (!bubble) {
+        removeTyping(typingId);
+        bubble = createAssistantBubble();
+      }
+      answer += token;
+      bubble.contentEl.textContent = answer;
+      scrollToBottom();
+    };
 
-    if (result.success) {
-      renderMessage("assistant", result.data.answer, result.data.sources);
-    } else {
-      renderMessage("assistant", "Sorry, something went wrong: " + (result.error || "Unknown error"));
+    try {
+      const sources = await apiChatStream(
+        courseId,
+        question,
+        sessionId,
+        appendToken,
+        () => {}
+      );
+      if (bubble && sources && sources.length > 0) {
+        bubble.el.appendChild(buildSourcesEl(sources));
+        scrollToBottom();
+      }
+    } catch (err) {
+      // Streaming unavailable, fall back to the single-response endpoint.
+      const result = await apiChat(courseId, question, sessionId);
+      removeTyping(typingId);
+      if (bubble) bubble.el.remove();
+
+      if (result.success) {
+        renderMessage("assistant", result.data.answer, result.data.sources);
+      } else {
+        renderMessage(
+          "assistant",
+          "Sorry, something went wrong: " + (result.error || "Unknown error")
+        );
+      }
     }
+  }
+
+  function createAssistantBubble() {
+    const container = document.getElementById("syllabusai-messages");
+    const el = document.createElement("div");
+    el.className = "syllabusai-msg syllabusai-msg-assistant";
+
+    const contentEl = document.createElement("div");
+    contentEl.className = "syllabusai-msg-content";
+    el.appendChild(contentEl);
+
+    container.appendChild(el);
+    return { el, contentEl };
+  }
+
+  function buildSourcesEl(sources) {
+    const details = document.createElement("details");
+    details.className = "syllabusai-sources";
+
+    const summary = document.createElement("summary");
+    summary.textContent = `Sources (${sources.length})`;
+    details.appendChild(summary);
+
+    sources.forEach((src) => {
+      const wrap = document.createElement("div");
+      wrap.className = "syllabusai-source";
+
+      const type = document.createElement("span");
+      type.className = "syllabusai-source-type";
+      type.textContent = src.source_type;
+
+      const score = document.createElement("span");
+      score.className = "syllabusai-source-score";
+      score.textContent = src.score;
+
+      const body = document.createElement("p");
+      body.textContent = src.content;
+
+      wrap.appendChild(type);
+      wrap.appendChild(score);
+      wrap.appendChild(body);
+      details.appendChild(wrap);
+    });
+
+    return details;
+  }
+
+  function scrollToBottom() {
+    const container = document.getElementById("syllabusai-messages");
+    container.scrollTop = container.scrollHeight;
   }
 
   function renderMessage(role, content, sources) {

@@ -1,7 +1,75 @@
+import json
+
 import requests
 import streamlit as st
 
 API_URL = "http://localhost:8000"
+
+
+def render_sources(sources):
+    """Show the retrieved chunks behind an answer."""
+    if not sources:
+        return
+    with st.expander("View sources"):
+        for src in sources:
+            st.markdown(
+                f"**{src['source_type']}** (relevance: {src['score']})\n\n"
+                f"```\n{src['content']}\n```"
+            )
+
+
+def stream_answer(question, course_id):
+    """Stream an answer from the API.
+
+    Returns a generator of text fragments for st.write_stream, plus a dict that
+    fills in with the sources once the first event arrives. The sources are sent
+    before any token, so they are populated by the time the stream is consumed.
+    """
+    received = {}
+
+    def fragments():
+        with requests.post(
+            f"{API_URL}/chat/stream",
+            json={
+                "question": question,
+                "course_id": course_id,
+                "session_id": "streamlit",
+            },
+            stream=True,
+            timeout=300,
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines(decode_unicode=True):
+                if not line or not line.startswith("data: "):
+                    continue
+                payload = line[len("data: ") :]
+                if payload == "[DONE]":
+                    break
+                event = json.loads(payload)
+                if event["type"] == "sources":
+                    received["sources"] = event["sources"]
+                elif event["type"] == "token":
+                    yield event["content"]
+                elif event["type"] == "error":
+                    yield f"\n\n_{event['message']}_"
+
+    return fragments(), received
+
+
+def answer_without_streaming(question, course_id):
+    """Fallback for when the streaming endpoint is unavailable."""
+    resp = requests.post(
+        f"{API_URL}/chat",
+        json={
+            "question": question,
+            "course_id": course_id,
+            "session_id": "streamlit",
+        },
+        timeout=300,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return data["answer"], data.get("sources", [])
 
 st.set_page_config(page_title="SyllabusAI", page_icon="📚", layout="centered")
 
@@ -101,13 +169,7 @@ if "messages" not in st.session_state:
 for msg in st.session_state["messages"]:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
-        if msg.get("sources"):
-            with st.expander("View sources"):
-                for src in msg["sources"]:
-                    st.markdown(
-                        f"**{src['source_type']}** (relevance: {src['score']})\n\n"
-                        f"```\n{src['content']}\n```"
-                    )
+        render_sources(msg.get("sources"))
 
 # Chat input
 if prompt := st.chat_input("Ask about your syllabus..."):
@@ -119,39 +181,22 @@ if prompt := st.chat_input("Ask about your syllabus..."):
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        # Get AI response
+        # Get AI response, streamed so text appears as it is generated
         with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
+            try:
                 try:
-                    resp = requests.post(
-                        f"{API_URL}/chat",
-                        json={
-                            "question": prompt,
-                            "course_id": course_id,
-                            "session_id": "streamlit",
-                        },
-                        timeout=30,
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
+                    fragments, received = stream_answer(prompt, course_id)
+                    answer = st.write_stream(fragments)
+                    sources = received.get("sources", [])
+                except requests.RequestException:
+                    with st.spinner("Thinking..."):
+                        answer, sources = answer_without_streaming(prompt, course_id)
+                    st.markdown(answer)
 
-                    st.markdown(data["answer"])
+                render_sources(sources)
 
-                    if data.get("sources"):
-                        with st.expander("View sources"):
-                            for src in data["sources"]:
-                                st.markdown(
-                                    f"**{src['source_type']}** "
-                                    f"(relevance: {src['score']})\n\n"
-                                    f"```\n{src['content']}\n```"
-                                )
-
-                    st.session_state["messages"].append(
-                        {
-                            "role": "assistant",
-                            "content": data["answer"],
-                            "sources": data.get("sources", []),
-                        }
-                    )
-                except Exception as e:
-                    st.error(f"Error: {e}")
+                st.session_state["messages"].append(
+                    {"role": "assistant", "content": answer, "sources": sources}
+                )
+            except Exception as e:
+                st.error(f"Error: {e}")

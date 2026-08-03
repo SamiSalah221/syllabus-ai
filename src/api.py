@@ -1,14 +1,17 @@
+import json
 import logging
 from collections import OrderedDict
+from collections.abc import Iterator
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.canvas_client import get_user_courses
-from src.generation import ConversationState, generate_answer
+from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
-from src.retrieval import has_course_data
+from src.retrieval import RetrievedChunk, has_course_data
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -119,13 +122,28 @@ def ingest(course_id: int):
         raise HTTPException(status_code=500, detail="Ingestion failed")
 
 
-@app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
-    if not has_course_data(request.course_id):
+def _serialize_sources(sources: list[RetrievedChunk]) -> list[dict]:
+    return [
+        {
+            "content": s.content[:200],
+            "source_type": s.source_type,
+            "score": round(s.score, 3),
+        }
+        for s in sources
+    ]
+
+
+def _require_course_data(course_id: int) -> None:
+    if not has_course_data(course_id):
         raise HTTPException(
             status_code=404,
             detail="No syllabus data found. Please ingest the course syllabus first.",
         )
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat(request: ChatRequest):
+    _require_course_data(request.course_id)
 
     conversation = _get_conversation(request.session_id, request.course_id)
 
@@ -137,18 +155,54 @@ def chat(request: ChatRequest):
         )
         return ChatResponse(
             answer=result.answer,
-            sources=[
-                {
-                    "content": s.content[:200],
-                    "source_type": s.source_type,
-                    "score": round(s.score, 3),
-                }
-                for s in result.sources
-            ],
+            sources=_serialize_sources(result.sources),
         )
     except Exception:
         logger.exception("Chat failed")
         raise HTTPException(status_code=500, detail="Failed to generate answer")
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+@app.post("/chat/stream")
+def chat_stream(request: ChatRequest):
+    """Server-sent events: sources first, then answer tokens, then [DONE].
+
+    Retrieval runs before the response starts so a failure there still surfaces as
+    a normal HTTP error. Once tokens are flowing the status is already sent, so a
+    mid-stream failure is reported as an error event instead.
+    """
+    _require_course_data(request.course_id)
+
+    conversation = _get_conversation(request.session_id, request.course_id)
+
+    try:
+        sources, token_stream = generate_answer_stream(
+            question=request.question,
+            course_id=request.course_id,
+            conversation=conversation,
+        )
+    except Exception:
+        logger.exception("Chat stream failed to start")
+        raise HTTPException(status_code=500, detail="Failed to generate answer")
+
+    def event_stream() -> Iterator[str]:
+        yield _sse({"type": "sources", "sources": _serialize_sources(sources)})
+        try:
+            for piece in token_stream:
+                yield _sse({"type": "token", "content": piece})
+        except Exception:
+            logger.exception("Chat stream failed mid-generation")
+            yield _sse({"type": "error", "message": "Failed to generate answer"})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 if __name__ == "__main__":

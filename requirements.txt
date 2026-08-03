@@ -18,6 +18,9 @@ chromadb==1.5.0
 # Local LLM
 ollama==0.6.1
 
+# OpenAI-compatible cloud providers (Groq, Gemini, OpenAI)
+openai==2.17.0
+
 # Local Embeddings
 sentence-transformers==5.2.2
 
