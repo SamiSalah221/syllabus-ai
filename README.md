@@ -201,6 +201,23 @@ Both make sense. Grading questions ask about percentages that appear in several
 courses at once, and logistics questions ask about rooms and times that look alike
 across syllabi.
 
+### Answer quality
+
+Generated answers are judged for whether every claim is supported by the retrieved
+context, whether the answer matches the expected one, and whether the model declines
+when the syllabus genuinely does not say. Measured over a 20 question sample spread
+evenly across categories, generating and judging with `llama-3.1-8b-instant`:
+
+| Metric | Score |
+|---|---|
+| Faithfulness | 0.819 |
+| Correctness | 0.906 |
+| Refusal accuracy | 1.000 |
+
+Refusal accuracy is the reassuring one: on every question the syllabus could not
+answer, the model said so instead of inventing a date. Faithfulness at 0.819 is the
+number with the most room left, and it is the one Phase 3 is aimed at.
+
 CI enforces floors from `evals/thresholds.json` on every push, so a change that
 quietly degrades retrieval fails the build rather than shipping.
 

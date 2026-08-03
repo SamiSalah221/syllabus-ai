@@ -113,9 +113,26 @@ of problem from the demo path.
 - `.gitignore` uses `data/*` rather than `data/`, because git cannot re-include a
   path beneath an excluded directory. The corpus and golden set are committed, both
   vector stores are not.
-- Chroma has thrown `Error creating hnsw segment reader: Nothing found on disk` once,
-  right after the workspace was deleted and rebuilt. It did not reproduce. If it
-  happens, delete `data/eval/workspace` and run again.
+- **Reading a Chroma collection in the same process that just wrote it fails
+  intermittently** with `Error creating hnsw segment reader: Nothing found on disk`,
+  in roughly a third of runs. Things that do NOT fix it, all tested: retrying the
+  query (the failure persists for the life of the process), sharing one cached client
+  between writer and reader, and writing each run into a fresh directory. A brand new
+  process always reads the same data correctly.
+
+  The fix is `reopen_chroma()` in `evals/run_evals.py`, called after the index is
+  built. Chroma caches a system per persist path in `SharedSystemClient`, so dropping
+  that cache plus our own handles makes the reader behave like a new process.
+  Verified over eight consecutive runs with identical results.
+
+  The drive was checked while diagnosing this and was clean (`fsutil dirty query E:`
+  returned `NOT Dirty`), so it is a Chroma issue, not the USB enclosure. CI on Ubuntu
+  has never hit it.
+
+- The Groq free tier allows 100,000 tokens per day. A full 71 question e2e run needs
+  roughly double that, since every question costs a generation plus a judging call.
+  Use `--limit` to judge a stratified sample, and prefer `llama-3.1-8b-instant` for
+  routine runs. e2e stops cleanly and keeps partial results when the quota runs out.
 
 ### Verification notes
 

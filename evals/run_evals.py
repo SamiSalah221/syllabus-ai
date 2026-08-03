@@ -19,6 +19,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,8 +28,15 @@ RESULTS_DIR = REPO_ROOT / "evals" / "results"
 
 # Evaluation must never read or write the vector store that real usage builds, so
 # the data directory is redirected before anything under src is imported.
-EVAL_WORKSPACE = REPO_ROOT / "data" / "eval" / "workspace"
-os.environ.setdefault("SYLLABUSAI_DATA_DIR", str(EVAL_WORKSPACE))
+#
+# Each run gets its own directory rather than clearing one shared directory.
+# Deleting a Chroma directory and immediately rebuilding at the same path is
+# racy: the first run after a workspace already exists fails with "Error creating
+# hnsw segment reader: Nothing found on disk". A fresh path per run cannot race,
+# and old runs are pruned below.
+WORKSPACE_ROOT = REPO_ROOT / "data" / "eval" / "workspace"
+RUN_WORKSPACE = WORKSPACE_ROOT / f"run_{os.getpid()}_{int(time.time())}"
+os.environ.setdefault("SYLLABUSAI_DATA_DIR", str(RUN_WORKSPACE))
 
 from evals.dataset import GoldenQuestion, course_ids, load_validated  # noqa: E402
 from evals.metrics import RetrievalScores, first_hit_rank, format_markdown_table  # noqa: E402
@@ -50,6 +58,20 @@ def git_sha() -> str:
 POOLED_COURSE_ID = 909_999
 
 
+def prune_old_workspaces() -> None:
+    """Delete workspaces from previous runs, best effort.
+
+    A directory still held open by another process cannot be removed on Windows.
+    That is harmless, because this run writes somewhere else entirely.
+    """
+    if not WORKSPACE_ROOT.exists():
+        return
+    for path in WORKSPACE_ROOT.iterdir():
+        if path == RUN_WORKSPACE or not path.is_dir():
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def build_index(corpus: dict[str, str], ids: dict[str, int]) -> int:
     """Ingest every syllabus into a clean evaluation workspace.
 
@@ -61,11 +83,11 @@ def build_index(corpus: dict[str, str], ids: dict[str, int]) -> int:
     Returns the total number of chunks in the pooled index.
     """
     from src.ingestion import chunk_syllabus_text, ingest_from_text
-    from src.store import get_vector_store
+    from src.store import get_vector_store, reset_stores
 
-    if EVAL_WORKSPACE.exists():
-        shutil.rmtree(EVAL_WORKSPACE)
-    EVAL_WORKSPACE.mkdir(parents=True, exist_ok=True)
+    prune_old_workspaces()
+    RUN_WORKSPACE.mkdir(parents=True, exist_ok=True)
+    reset_stores()
 
     pooled_chunks = []
     for name, text in sorted(corpus.items()):
@@ -75,7 +97,32 @@ def build_index(corpus: dict[str, str], ids: dict[str, int]) -> int:
 
     get_vector_store(POOLED_COURSE_ID).add_documents(pooled_chunks)
     print(f"  pooled index: {len(pooled_chunks)} chunks from {len(corpus)} syllabi")
+
+    reopen_chroma()
     return len(pooled_chunks)
+
+
+def reopen_chroma() -> None:
+    """Drop every cached Chroma client so reads start from committed state.
+
+    Reading a collection in the same process that just wrote it intermittently
+    fails with "Error creating hnsw segment reader: Nothing found on disk", and
+    the failure persists for that process no matter how many times the query is
+    retried. A brand new process always reads the same data correctly, so the
+    fix is to make the reader look like a new process: Chroma caches a system per
+    persist path, and dropping that cache along with our own handles forces the
+    index to be opened fresh from disk.
+    """
+    from src.store import reset_stores
+
+    try:
+        from chromadb.api.shared_system_client import SharedSystemClient
+
+        SharedSystemClient.clear_system_cache()
+    except Exception as e:  # pragma: no cover - depends on chromadb internals
+        print(f"  note: could not clear the Chroma system cache ({e})")
+
+    reset_stores()
 
 
 def evaluate_retrieval(
@@ -139,33 +186,42 @@ def evaluate_e2e(
     refusals_correct = 0
     refusals_total = 0
     details = []
+    stopped_early = None
 
     for i, q in enumerate(questions, start=1):
         course_id = ids[q.course_file]
-        result = generate_answer(q.question, course_id)
-        context = "\n\n".join(s.content for s in result.sources)
-
         record = {"id": q.id, "category": q.category, "question": q.question}
 
-        if q.is_answerable:
-            verdict = judge_quality(
-                judge_provider, q.question, q.expected_answer, context, result.answer
-            )
-            faithfulness_scores.append(verdict.faithfulness)
-            correctness_scores.append(verdict.correctness)
-            record.update(
-                faithfulness=verdict.faithfulness,
-                correctness=verdict.correctness,
-                reason=verdict.reason,
-            )
-        else:
-            refusals_total += 1
-            verdict = judge_refusal(judge_provider, q.question, result.answer)
-            if verdict.refused:
-                refusals_correct += 1
-            record.update(refused=verdict.refused, reason=verdict.reason)
+        try:
+            result = generate_answer(q.question, course_id)
+            context = "\n\n".join(s.content for s in result.sources)
 
-        record["answer"] = result.answer
+            if q.is_answerable:
+                verdict = judge_quality(
+                    judge_provider, q.question, q.expected_answer, context, result.answer
+                )
+                faithfulness_scores.append(verdict.faithfulness)
+                correctness_scores.append(verdict.correctness)
+                record.update(
+                    faithfulness=verdict.faithfulness,
+                    correctness=verdict.correctness,
+                    reason=verdict.reason,
+                )
+            else:
+                refusals_total += 1
+                verdict = judge_refusal(judge_provider, q.question, result.answer)
+                if verdict.refused:
+                    refusals_correct += 1
+                record.update(refused=verdict.refused, reason=verdict.reason)
+
+            record["answer"] = result.answer
+        except Exception as e:
+            # A metered API can run out mid run. Keep what was already measured
+            # rather than throwing away an hour of judging.
+            stopped_early = f"{type(e).__name__}: {str(e)[:200]}"
+            print(f"\n  stopped after {i - 1} questions: {stopped_early}")
+            break
+
         details.append(record)
         print(f"  [{i}/{len(questions)}] {q.id}")
 
@@ -180,7 +236,12 @@ def evaluate_e2e(
             round(refusals_correct / refusals_total, 4) if refusals_total else 0.0
         ),
         "refusal_questions": refusals_total,
+        "questions_attempted": len(details),
+        "questions_available": len(questions),
+        "judge_model": judge_provider.model,
     }
+    if stopped_early:
+        summary["stopped_early"] = stopped_early
     return summary, details
 
 
@@ -210,6 +271,35 @@ def check_thresholds(results: dict) -> list[str]:
                     f"{slice_name} {metric}: {actual:.3f} is below the floor of {floor:.3f}"
                 )
     return failures
+
+
+def stratified_sample(questions: list[GoldenQuestion], limit: int) -> list[GoldenQuestion]:
+    """Take up to `limit` questions, spread evenly across categories.
+
+    Sampling by category rather than at random keeps the unanswerable questions
+    represented, which is the whole point of measuring refusals.
+    """
+    if limit >= len(questions):
+        return questions
+
+    by_category: dict[str, list[GoldenQuestion]] = {}
+    for q in questions:
+        by_category.setdefault(q.category, []).append(q)
+
+    chosen: list[GoldenQuestion] = []
+    round_index = 0
+    while len(chosen) < limit:
+        added_any = False
+        for category in sorted(by_category):
+            bucket = by_category[category]
+            if round_index < len(bucket) and len(chosen) < limit:
+                chosen.append(bucket[round_index])
+                added_any = True
+        if not added_any:
+            break
+        round_index += 1
+
+    return sorted(chosen, key=lambda q: q.id)
 
 
 def print_deltas(current: dict, baseline_path: Path) -> None:
@@ -244,6 +334,14 @@ def main() -> int:
         "--check-thresholds",
         action="store_true",
         help="exit non zero if evals/thresholds.json floors are not met",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help=(
+            "judge at most this many questions in e2e mode, sampled evenly across "
+            "categories. Useful when the provider meters tokens."
+        ),
     )
     args = parser.parse_args()
 
@@ -295,8 +393,9 @@ def main() -> int:
     print(format_markdown_table(rows))
 
     if args.mode == "e2e":
-        print("\nGenerating and judging answers")
-        e2e_summary, e2e_details = evaluate_e2e(questions, ids, args.k)
+        judged = stratified_sample(questions, args.limit) if args.limit else questions
+        print(f"\nGenerating and judging answers for {len(judged)} questions")
+        e2e_summary, e2e_details = evaluate_e2e(judged, ids, args.k)
         results["e2e"] = e2e_summary
         results["e2e_details"] = e2e_details
         print(

@@ -28,8 +28,19 @@ def collection_name(course_id: int) -> str:
     return f"course_{course_id}"
 
 
+@lru_cache(maxsize=None)
 def get_vector_store(course_id: int) -> Chroma:
     """Return the Chroma collection for one course.
+
+    Cached per course on purpose. Constructing a Chroma object opens a client over
+    the persist directory, and two clients over the same directory in one process
+    do not reliably see each other's writes: querying a collection that another
+    instance has just written can fail with "Error creating hnsw segment reader:
+    Nothing found on disk". Sharing one instance also avoids rebuilding a client
+    on every request.
+
+    Call reset_stores() after deleting the persist directory, otherwise the cached
+    instance points at files that no longer exist.
 
     The collection is created with cosine distance on purpose. Chroma defaults to
     squared L2, and LangChain then converts distances with
@@ -47,3 +58,8 @@ def get_vector_store(course_id: int) -> Chroma:
         persist_directory=str(DATA_DIR / "chroma"),
         collection_metadata={"hnsw:space": "cosine"},
     )
+
+
+def reset_stores() -> None:
+    """Drop cached collections. Required after the persist directory is removed."""
+    get_vector_store.cache_clear()
