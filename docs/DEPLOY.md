@@ -5,6 +5,37 @@ the Canvas endpoints and every ingestion path are closed, the only courses that 
 are the five syllabi in `data/eval/syllabi/`, and rate limits are on because the API
 key belongs to whoever deployed it.
 
+## What is deployed now
+
+<https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/>
+
+Azure Container Apps, resource group `syllabusai`, region eastus, 0.5 vCPU and
+1 GiB, scaling between zero and one replica. The image is built by GitHub Actions
+and published to `ghcr.io/samisalah221/syllabus-ai:latest`.
+
+To ship a change: push to `main`. The image rebuilds itself, then:
+
+```bash
+az containerapp update \
+  --name syllabusai --resource-group syllabusai \
+  --image ghcr.io/samisalah221/syllabus-ai:latest
+```
+
+## Why the image is not built inside Azure
+
+`az containerapp up --source .` fails on this subscription with
+`TasksOperationsNotAllowed`. Azure for Students cannot use ACR Tasks, which is
+the service that builds a Dockerfile in the cloud.
+
+So the build lives in `.github/workflows/publish-image.yml` and publishes to
+GitHub's container registry instead. That turned out better anyway: no Docker
+install is needed to deploy, every image traces to a commit, and layer caching
+means torch and the two models are not rebuilt when only application code
+changes.
+
+The package has to be **public** for Container Apps to pull it without
+credentials. It contains only this project's own MIT licensed code.
+
 ## The constraint that rules out most free tiers
 
 **It needs about 700 MB of memory.** Measured 554 MB with the embedding model, the
@@ -34,56 +65,46 @@ month. A demo that gets clicked occasionally uses minutes of it.
 ```bash
 az login
 az extension add --name containerapp --upgrade
+az provider register --namespace Microsoft.ContainerRegistry
 az provider register --namespace Microsoft.App
 az provider register --namespace Microsoft.OperationalInsights
 az group create --name syllabusai --location eastus
 ```
 
-### Deploy
+### Publish the image
 
-From the repository root. This builds the root `Dockerfile` in the cloud, so no local
-Docker install is needed.
+Push to `main`, or run the workflow by hand:
 
 ```bash
-az containerapp up \
+gh workflow run publish-image.yml
+```
+
+Then, once only, make the package public so Container Apps can pull it without
+credentials: GitHub, Your packages, syllabus-ai, Package settings, Change visibility.
+
+### Create the app
+
+The API key goes in as a secret and is referenced through the environment variable.
+Never paste it as a plain value, which anyone with portal access can read.
+
+```bash
+az containerapp create \
   --name syllabusai \
   --resource-group syllabusai \
-  --location eastus \
-  --source . \
+  --environment syllabusai-env \
+  --image ghcr.io/samisalah221/syllabus-ai:latest \
   --target-port 7860 \
   --ingress external \
-  --env-vars DEMO_MODE=1 LLM_PROVIDER=openai_compat
-```
-
-The first build takes a while, mostly torch and baking the models into the image.
-
-### Add the API key as a secret
-
-Never as a plain environment variable, which is readable by anyone with portal
-access.
-
-```bash
-az containerapp secret set \
-  --name syllabusai --resource-group syllabusai \
-  --secrets groq-key=<your Groq key>
-
-az containerapp update \
-  --name syllabusai --resource-group syllabusai \
-  --set-env-vars OPENAI_COMPAT_API_KEY=secretref:groq-key
-```
-
-### Give it enough memory
-
-The default allocation is smaller than this needs.
-
-```bash
-az containerapp update \
-  --name syllabusai --resource-group syllabusai \
-  --cpu 0.5 --memory 1.0Gi
+  --cpu 0.5 --memory 1.0Gi \
+  --min-replicas 0 --max-replicas 1 \
+  --secrets "groq-key=<your Groq key>" \
+  --env-vars DEMO_MODE=1 LLM_PROVIDER=openai_compat RATE_LIMIT_ENABLED=true \
+             OPENAI_COMPAT_API_KEY=secretref:groq-key
 ```
 
 Container Apps only accepts certain CPU and memory pairs. 0.5 vCPU with 1 GiB is the
-smallest that fits, and it stretches the free grant furthest.
+smallest that fits the 554 MB footprint, and it stretches the free grant furthest.
+`--min-replicas 0` is what makes it scale to zero and cost nothing while idle.
 
 ### Check it
 

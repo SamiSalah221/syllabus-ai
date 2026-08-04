@@ -4,6 +4,7 @@
 [![coverage](https://img.shields.io/badge/coverage-86%25-brightgreen)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
 [![pooled hit@1](https://img.shields.io/badge/pooled%20hit%401-0.862-blue)](#evaluation)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![live demo](https://img.shields.io/badge/demo-live-success)](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)
 
 > Never read a syllabus again. Just ask SyllabusAI.
 
@@ -23,7 +24,10 @@ OpenAI compatible API instead and change nothing else.
 Answers stream token by token, so you start reading before the model has finished
 thinking, and every answer comes with the passage it was drawn from.
 
-![The demo, answering a question about a syllabus with its sources and key dates](docs/demo.png)
+**[Try it now](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)**, no install and no account.
+It sleeps when nobody is using it, so the first question may take a moment while it wakes up.
+
+[![The demo, answering a question about a syllabus with its sources and key dates](docs/demo.png)](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)
 
 
 ## Architecture
@@ -312,6 +316,10 @@ quietly degrades retrieval fails the build rather than shipping.
 `DEMO_MODE=1` runs the same code as a read only deployment: Canvas and ingestion are
 closed, and the only courses are the five syllabi that ship with the project, which
 are the same ones the retrieval numbers below were measured on.
+
+It is deployed at
+<https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/>, and runs the
+same way locally:
 
 ```bash
 DEMO_MODE=1 LLM_PROVIDER=openai_compat uvicorn src.api:app --port 8000
