@@ -1,0 +1,67 @@
+{
+  "course_id": 800000,
+  "course_name": "BIO 201: Human Anatomy and Physiology I",
+  "key_dates": [
+    {
+      "title": "Lecture Exam 1",
+      "date": "2026-09-24",
+      "kind": "exam",
+      "detail": "during class time"
+    },
+    {
+      "title": "Lab Practical 1",
+      "date": "2026-10-05",
+      "kind": "deadline",
+      "detail": "during your lab section the week of"
+    },
+    {
+      "title": "Lecture Exam 2",
+      "date": "2026-10-29",
+      "kind": "exam",
+      "detail": "during class time"
+    },
+    {
+      "title": "Lab Practical 2",
+      "date": "2026-11-30",
+      "kind": "deadline",
+      "detail": "during your lab section the week of"
+    },
+    {
+      "title": "Lecture Exam 3",
+      "date": "2026-12-03",
+      "kind": "exam",
+      "detail": "during class time"
+    },
+    {
+      "title": "Comprehensive Final Exam",
+      "date": "2026-12-15",
+      "kind": "exam",
+      "detail": "12:10 PM to 2:00 PM"
+    }
+  ],
+  "grading": [
+    {
+      "name": "Lecture Exams",
+      "weight_percent": 45.0
+    },
+    {
+      "name": "Comprehensive Final Exam",
+      "weight_percent": 20.0
+    },
+    {
+      "name": "Laboratory Practicals",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Laboratory Reports",
+      "weight_percent": 12.0
+    },
+    {
+      "name": "Online Quizzes",
+      "weight_percent": 8.0
+    }
+  ],
+  "late_policy": "Late reports lose 25 percent per lab meeting and are not accepted after two lab meetings have passed",
+  "office_hours": "Thursdays 2:00 PM to 4:00 PM, LSE 442",
+  "contact": "praghunathan@example.edu"
+}

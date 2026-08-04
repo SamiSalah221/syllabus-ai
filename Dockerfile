@@ -32,6 +32,9 @@ COPY src/ ./src/
 COPY evals/ ./evals/
 COPY static/ ./static/
 COPY data/eval/syllabi/ ./data/eval/syllabi/
+# Pre-generated so a cold start does not spend five LLM calls re-extracting facts
+# that never change.
+COPY data/demo_summaries/ ./data/demo_summaries/
 
 # Warm the model cache so the first visitor does not pay for the download.
 ENV HF_HOME=/app/.cache/huggingface

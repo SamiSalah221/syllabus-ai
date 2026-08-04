@@ -1,0 +1,30 @@
+{
+  "course_id": 800003,
+  "course_name": "ENG 101: First Year Composition",
+  "key_dates": [],
+  "grading": [
+    {
+      "name": "Essay 1, Rhetorical Analysis",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Essay 2, Researched Argument",
+      "weight_percent": 25.0
+    },
+    {
+      "name": "Essay 3, Public Genre Remix",
+      "weight_percent": 20.0
+    },
+    {
+      "name": "Reflective Portfolio",
+      "weight_percent": 20.0
+    },
+    {
+      "name": "Discussion Boards and Peer Review",
+      "weight_percent": 20.0
+    }
+  ],
+  "late_policy": "Essays may be submitted up to 72 hours late without penalty and without asking. Beyond 72 hours, essays lose one third of a letter grade per day.",
+  "office_hours": "Tuesdays 1:00 PM to 3:00 PM on Zoom, link posted in Canvas",
+  "contact": "dwhitfield@example.edu"
+}

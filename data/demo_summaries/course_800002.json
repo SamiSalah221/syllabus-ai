@@ -1,0 +1,73 @@
+{
+  "course_id": 800002,
+  "course_name": "CSE 360: Introduction to Software Engineering",
+  "key_dates": [
+    {
+      "title": "Increment 1",
+      "date": "2026-02-10",
+      "kind": "deadline",
+      "detail": "requirements and user stories"
+    },
+    {
+      "title": "Increment 2",
+      "date": "2026-03-03",
+      "kind": "deadline",
+      "detail": "architecture and design"
+    },
+    {
+      "title": "Midterm Exam",
+      "date": "2026-03-24",
+      "kind": "exam",
+      "detail": "in class"
+    },
+    {
+      "title": "Increment 3",
+      "date": "2026-04-07",
+      "kind": "deadline",
+      "detail": "working prototype"
+    },
+    {
+      "title": "Increment 4",
+      "date": "2026-04-28",
+      "kind": "deadline",
+      "detail": "final delivery and presentation"
+    }
+  ],
+  "grading": [
+    {
+      "name": "Increment 1",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Increment 2",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Increment 3",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Increment 4",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Weekly standup notes",
+      "weight_percent": 10.0
+    },
+    {
+      "name": "Peer evaluations",
+      "weight_percent": 10.0
+    },
+    {
+      "name": "Final individual reflection",
+      "weight_percent": 5.0
+    },
+    {
+      "name": "Midterm exam",
+      "weight_percent": 15.0
+    }
+  ],
+  "late_policy": "Increments may be submitted up to one week late for a 15 percent penalty. Beyond one week, an increment receives zero.",
+  "office_hours": "by appointment, scheduled through the link in Canvas",
+  "contact": "tlindqvist@example.edu"
+}

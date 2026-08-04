@@ -1,0 +1,61 @@
+{
+  "course_id": 800001,
+  "course_name": "CSE 310: Data Structures and Algorithms",
+  "key_dates": [
+    {
+      "title": "Midterm Exam",
+      "date": "2026-03-11",
+      "kind": "exam",
+      "detail": "during class time"
+    },
+    {
+      "title": "Final Exam",
+      "date": "2026-05-04",
+      "kind": "exam",
+      "detail": "9:50 AM to 11:40 AM, Coor Hall 170"
+    },
+    {
+      "title": "Spring Break",
+      "date": "2026-03-08",
+      "kind": "holiday",
+      "detail": "no class meetings, through March 15"
+    },
+    {
+      "title": "Last day to withdraw with a W",
+      "date": "2026-04-03",
+      "kind": "deadline",
+      "detail": null
+    },
+    {
+      "title": "Martin Luther King Jr. Day",
+      "date": "2026-01-19",
+      "kind": "holiday",
+      "detail": "no class"
+    }
+  ],
+  "grading": [
+    {
+      "name": "Programming Assignments",
+      "weight_percent": 30.0
+    },
+    {
+      "name": "Midterm Exam",
+      "weight_percent": 25.0
+    },
+    {
+      "name": "Final Exam",
+      "weight_percent": 30.0
+    },
+    {
+      "name": "Quizzes",
+      "weight_percent": 10.0
+    },
+    {
+      "name": "Participation",
+      "weight_percent": 5.0
+    }
+  ],
+  "late_policy": "Late programming assignments lose 10 percent per day, up to a maximum of three days late",
+  "office_hours": "Tuesdays and Thursdays, 2:00 PM to 4:00 PM, or by appointment",
+  "contact": "arivera@example.edu"
+}

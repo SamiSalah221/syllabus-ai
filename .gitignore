@@ -23,6 +23,9 @@ data/eval/*
 !data/eval/syllabi/
 !data/eval/golden.jsonl
 
+# Summaries for the bundled demo courses, generated once and shipped in the image.
+!data/demo_summaries/
+
 # IDE
 .vscode/
 .idea/

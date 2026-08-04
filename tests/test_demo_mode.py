@@ -4,6 +4,7 @@ The endpoints are re-imported with DEMO_MODE patched, because the flag is read a
 import time by design: a deployment sets it once and never changes it at runtime.
 """
 
+import json
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -114,6 +115,52 @@ def test_preload_skips_summarizing_when_one_already_exists(mock_has, mock_summar
 
     # An LLM call per syllabus on every cold start would be wasteful.
     assert mock_ingest.call_args.kwargs["summarize"] is False
+
+
+def test_every_demo_course_ships_with_a_baked_summary():
+    """A hosted demo scales to zero, so its filesystem is rebuilt on every cold
+    start. Without these files each one would cost five LLM calls."""
+    from src.demo import BAKED_SUMMARIES
+
+    for course in demo_courses():
+        assert (BAKED_SUMMARIES / f"course_{course['id']}.json").exists(), course["name"]
+
+
+def test_baked_summaries_are_valid_and_complete():
+    from src.demo import BAKED_SUMMARIES
+    from src.extraction import CourseSummary
+
+    for course in demo_courses():
+        raw = (BAKED_SUMMARIES / f"course_{course['id']}.json").read_text(encoding="utf-8")
+        summary = CourseSummary(**json.loads(raw))
+
+        assert summary.grading, f"{course['name']} has no grading breakdown"
+        # A syllabus whose weights do not sum to 100 means extraction missed one.
+        assert abs(summary.grading_total - 100) < 0.5, (
+            f"{course['name']} grading totals {summary.grading_total}"
+        )
+
+
+@patch("src.demo.ingest_from_text")
+@patch("src.demo.has_course_data", return_value=False)
+def test_preload_uses_the_baked_summary_instead_of_calling_a_model(mock_has, mock_ingest, tmp_path):
+    from src import extraction
+    from src.demo import preload
+
+    with patch.object(extraction, "SUMMARY_DIR", tmp_path), patch(
+        "src.demo.SUMMARY_DIR", tmp_path
+    ):
+        preload()
+
+    # Every course had a summary restored, so none needed extracting.
+    assert all(call.kwargs["summarize"] is False for call in mock_ingest.call_args_list)
+
+
+def test_restore_baked_summary_reports_a_missing_one(tmp_path):
+    from src.demo import restore_baked_summary
+
+    with patch("src.demo.BAKED_SUMMARIES", tmp_path):
+        assert restore_baked_summary(800000) is False
 
 
 def test_preload_runs_at_startup_only_in_demo_mode():

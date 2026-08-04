@@ -10,12 +10,20 @@ a visitor tries is what the published numbers were measured on.
 """
 
 import logging
+import shutil
+from pathlib import Path
 
-from src.extraction import load_summary
+from src.extraction import SUMMARY_DIR, load_summary, summary_path
 from src.ingestion import ingest_from_text
 from src.retrieval import has_course_data
 
 logger = logging.getLogger(__name__)
+
+# Summaries generated ahead of time and shipped with the image. A hosted demo
+# scales to zero, so its filesystem is thrown away and rebuilt on every cold
+# start. Without these, each cold start would spend five LLM calls re-extracting
+# facts that never change.
+BAKED_SUMMARIES = Path(__file__).parent.parent / "data" / "demo_summaries"
 
 # Ids well outside anything a real Canvas course would use.
 DEMO_COURSE_BASE = 800_000
@@ -67,10 +75,31 @@ def preload() -> int:
         if has_course_data(course_id):
             continue
 
+        restored = restore_baked_summary(course_id)
+
         text = path.read_text(encoding="utf-8")
-        # Summaries power the course facts panel, so they are worth the one call.
-        ingest_from_text(course_id, title, text, summarize=load_summary(course_id) is None)
+        # Only pay for extraction if there is no summary to restore and none was
+        # left behind by an earlier run.
+        needs_summary = not restored and load_summary(course_id) is None
+        ingest_from_text(course_id, title, text, summarize=needs_summary)
+
         ingested += 1
         logger.info(f"Preloaded demo course {course_id}: {title}")
 
     return ingested
+
+
+def restore_baked_summary(course_id: int) -> bool:
+    """Copy a pre-generated summary into place. Returns whether one was found."""
+    source = BAKED_SUMMARIES / f"course_{course_id}.json"
+    if not source.exists():
+        return False
+
+    try:
+        SUMMARY_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, summary_path(course_id))
+        return True
+    except Exception as e:
+        # Falling back to extracting it is slower but still correct.
+        logger.warning(f"Could not restore the baked summary for {course_id}: {e}")
+        return False

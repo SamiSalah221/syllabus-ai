@@ -1,0 +1,55 @@
+{
+  "course_id": 800004,
+  "course_name": "MAT 267: Calculus for Engineers III",
+  "key_dates": [
+    {
+      "title": "Exam 1",
+      "date": "2026-10-16",
+      "kind": "exam",
+      "detail": "during class"
+    },
+    {
+      "title": "Exam 2",
+      "date": "2026-11-20",
+      "kind": "exam",
+      "detail": "during class"
+    },
+    {
+      "title": "Final Exam",
+      "date": "2026-12-16",
+      "kind": "exam",
+      "detail": "7:30 AM to 9:20 AM"
+    },
+    {
+      "title": "Thanksgiving break",
+      "date": "2026-11-23",
+      "kind": "holiday",
+      "detail": "no class Wednesday or Friday"
+    }
+  ],
+  "grading": [
+    {
+      "name": "WebAssign Homework",
+      "weight_percent": 15.0
+    },
+    {
+      "name": "Written Problem Sets",
+      "weight_percent": 10.0
+    },
+    {
+      "name": "Exam 1",
+      "weight_percent": 20.0
+    },
+    {
+      "name": "Exam 2",
+      "weight_percent": 20.0
+    },
+    {
+      "name": "Final Exam",
+      "weight_percent": 35.0
+    }
+  ],
+  "late_policy": "Late written problem sets are accepted until the following Monday at 5:00 PM with a 20 percent penalty. No late WebAssign homework is accepted.",
+  "office_hours": "Mondays 11:00 AM to 12:30 PM and Wednesdays 3:00 PM to 4:00 PM, PSA 738",
+  "contact": "lvasquez@example.edu"
+}
