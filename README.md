@@ -16,7 +16,9 @@ If you would rather not run a model on your own hardware, point it at any
 OpenAI compatible API instead and change nothing else.
 
 Answers stream token by token, so you start reading before the model has finished
-thinking.
+thinking, and every answer comes with the passage it was drawn from.
+
+![The demo, answering a question about a syllabus with its sources and key dates](docs/demo.png)
 
 <!-- ![Demo GIF](demo.gif) -->
 
@@ -272,6 +274,20 @@ number with the most room left, and it is the one Phase 3 is aimed at.
 
 CI enforces floors from `evals/thresholds.json` on every push, so a change that
 quietly degrades retrieval fails the build rather than shipping.
+
+## Try it without installing anything
+
+`DEMO_MODE=1` runs the same code as a read only deployment: Canvas and ingestion are
+closed, and the only courses are the five syllabi that ship with the project, which
+are the same ones the retrieval numbers below were measured on.
+
+```bash
+DEMO_MODE=1 LLM_PROVIDER=openai_compat uvicorn src.api:app --port 8000
+# then open http://localhost:8000
+```
+
+`docs/DEPLOY.md` covers putting it on a free Hugging Face Space, including what to do
+about cold starts and the cost of reranking on a single CPU.
 
 ## Running it in front of other people
 

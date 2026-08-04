@@ -4,10 +4,12 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -17,6 +19,7 @@ from src.calendar_export import to_ics
 from src.canvas_client import get_user_courses
 from src.config import (
     CHAT_RATE_LIMIT,
+    DEMO_MODE,
     INGEST_RATE_LIMIT,
     MAX_QUESTION_CHARS,
     MAX_SYLLABUS_CHARS,
@@ -32,10 +35,39 @@ from src.retrieval import RetrievedChunk, has_course_data
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+STATIC_DIR = Path(__file__).parent.parent / "static"
+
+def preload_demo_courses() -> None:
+    """Index the bundled syllabi so a demo deployment has something to answer."""
+    if not DEMO_MODE:
+        return
+
+    from src.demo import preload
+
+    try:
+        count = preload()
+        logger.info(f"Demo mode ready, {count} courses ingested this start")
+    except Exception:
+        # A failed preload should be visible in the log, not a crash loop.
+        logger.exception("Demo preload failed")
+
+# In-memory conversation states, keyed by "session_id:course_id" and capped so a
+# long-running server cannot grow without bound.
+MAX_CONVERSATIONS = 200
+conversations: OrderedDict[str, ConversationState] = OrderedDict()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    preload_demo_courses()
+    yield
+
+
 app = FastAPI(
     title="SyllabusAI",
     description="RAG-powered chatbot for Canvas LMS course syllabi",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 # Wildcard origins and credentials are mutually exclusive per the CORS spec, and
@@ -99,10 +131,17 @@ def read_metrics():
     """Counters and latency percentiles since the process started."""
     return metrics.snapshot()
 
-# In-memory conversation states, keyed by "session_id:course_id" and capped so a
-# long-running server cannot grow without bound.
-MAX_CONVERSATIONS = 200
-conversations: OrderedDict[str, ConversationState] = OrderedDict()
+
+def _reject_in_demo() -> None:
+    """Close the write paths on a public deployment."""
+    if DEMO_MODE:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This is a read only demo. Pick one of the sample courses, or run "
+                "SyllabusAI locally to use your own syllabus."
+            ),
+        )
 
 
 def _get_conversation(session_id: str, course_id: int) -> ConversationState:
@@ -146,6 +185,11 @@ def health_check():
 
 @app.get("/courses")
 def list_courses():
+    if DEMO_MODE:
+        from src.demo import demo_courses
+
+        return demo_courses()
+
     try:
         courses = get_user_courses()
         return [
@@ -163,6 +207,7 @@ def list_courses():
 @app.post("/ingest/text")
 @limiter.limit(INGEST_RATE_LIMIT)
 def ingest_text(request: Request, body: IngestTextRequest):
+    _reject_in_demo()
     try:
         num_chunks = ingest_from_text(
             body.course_id, body.course_name, body.syllabus_text
@@ -187,6 +232,7 @@ async def ingest_pdf(
     order, so the parameterized route would otherwise swallow this one and try to
     read "pdf" as a course id.
     """
+    _reject_in_demo()
     data = await file.read()
 
     try:
@@ -211,6 +257,7 @@ async def ingest_pdf(
 @app.post("/ingest/{course_id}")
 @limiter.limit(INGEST_RATE_LIMIT)
 def ingest(request: Request, course_id: int):
+    _reject_in_demo()
     try:
         num_chunks = ingest_course(course_id)
         if num_chunks == 0:
@@ -343,6 +390,19 @@ def chat_stream(request: Request, body: ChatRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.get("/", include_in_schema=False)
+def demo_page():
+    """Serve the demo page when there is one.
+
+    Mounted last so it can never shadow an API route. Without the static folder,
+    which is the normal case for a local install, this just points at the docs.
+    """
+    index = STATIC_DIR / "index.html"
+    if not index.exists():
+        return {"service": "SyllabusAI", "docs": "/docs", "health": "/health"}
+    return FileResponse(index)
 
 
 if __name__ == "__main__":

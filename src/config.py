@@ -71,8 +71,13 @@ API_PORT = 8000
 MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "2000"))
 MAX_SYLLABUS_CHARS = int(os.getenv("MAX_SYLLABUS_CHARS", "200000"))
 
+# Demo mode. A public deployment answers questions about syllabi that ship with
+# the project and nothing else: no Canvas credentials, no ingesting arbitrary
+# text, and rate limits on, because the API key belongs to whoever deployed it.
+DEMO_MODE = _flag("DEMO_MODE", False)
+
 # Rate limiting. Off by default so local development is never throttled, and on
 # for the hosted demo where the API key is the operator's.
-RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", False)
-CHAT_RATE_LIMIT = os.getenv("CHAT_RATE_LIMIT", "30/minute")
+RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", DEMO_MODE)
+CHAT_RATE_LIMIT = os.getenv("CHAT_RATE_LIMIT", "10/minute" if DEMO_MODE else "30/minute")
 INGEST_RATE_LIMIT = os.getenv("INGEST_RATE_LIMIT", "10/minute")
