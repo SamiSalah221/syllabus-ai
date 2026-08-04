@@ -26,7 +26,20 @@ RUN useradd -m -u 1000 app
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+
+# Install the CPU build of torch first, explicitly.
+#
+# On Linux, plain `pip install torch` resolves to the CUDA build and drags in
+# several gigabytes of NVIDIA runtime that a CPU container never executes. That
+# was a single 3 GB layer, and the whole image was 3.4 GB, which is paid for on
+# every cold start because the platform pulls the image before it can start.
+#
+# Installing it from the CPU index first means the later resolve sees torch
+# already satisfied and leaves it alone.
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip uninstall -y pytest pytest-asyncio pytest-cov coverage mypy ruff streamlit \
+    && pip cache purge || true
 
 COPY src/ ./src/
 COPY evals/ ./evals/
