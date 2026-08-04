@@ -142,6 +142,26 @@ of problem from the demo path.
   Use `--limit` to judge a stratified sample, and prefer `llama-3.1-8b-instant` for
   routine runs. e2e stops cleanly and keeps partial results when the quota runs out.
 
+### Product features (Phase 4)
+
+- **Route order matters in FastAPI.** `/ingest/pdf` must be declared before
+  `/ingest/{course_id}`, or the parameterized route swallows it and tries to parse
+  "pdf" as an int. A test caught this; it would have been a 422 in production.
+- Extraction runs at the end of ingestion and is deliberately best effort. It never
+  raises into the ingest path. `ingest_from_text(..., summarize=False)` is what the
+  retrieval evals use so they do not spend an LLM call per syllabus.
+- Summaries live in `data/summaries/course_<id>.json`. Re-ingesting a course
+  overwrites its summary, so ingesting placeholder text destroys real extracted data.
+- `KeyDate.date` is validated with `date.fromisoformat`. That rejection is the whole
+  point: a date the model garbled is worse than no date, because it silently produces
+  a calendar entry in the wrong year.
+- Grade math lives in `src/grades.py` as pure functions and is not clamped.
+  A needed score above 100 or below 0 is the honest answer, and the UI phrases it.
+- Streamlit number inputs need focus, the native setter, input and change events,
+  Enter, and blur before Python sees the value. Fewer events than that silently do
+  nothing. Verified live: the UI matched the unit tests exactly (85.6 current,
+  47.1 locked in, 95.3 needed).
+
 ### Verification notes
 
 - Streamlit renders its radios and buttons as hidden inputs behind styled labels.

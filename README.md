@@ -151,8 +151,32 @@ You can try SyllabusAI without a Canvas account:
 | GET | `/courses` | List Canvas courses |
 | POST | `/ingest/{course_id}` | Ingest syllabus from Canvas |
 | POST | `/ingest/text` | Ingest pasted syllabus text |
+| POST | `/ingest/pdf` | Ingest a syllabus from an uploaded PDF |
+| GET | `/courses/{id}/summary` | Key dates, grading breakdown, policies |
+| GET | `/courses/{id}/deadlines.ics` | Every deadline as a calendar file |
 | POST | `/chat` | Ask a question, get the whole answer at once |
 | POST | `/chat/stream` | Ask a question, get sources then answer tokens over SSE |
+
+## Beyond questions and answers
+
+Some things about a syllabus are more useful as structured data than as answers to
+one question at a time. At ingestion the whole syllabus goes to the model once, and
+comes back as dates, grading weights, and policies, validated with pydantic so a
+malformed date is rejected rather than quietly turned into a calendar entry in the
+wrong year. A reply that does not validate gets one retry with the error attached.
+
+- **Upload a PDF.** Most syllabi are handed out as PDFs, so Canvas is optional.
+  Rejects files over 10 MB or 100 pages, and says plainly when a PDF is a scan with
+  no text layer.
+- **Export every deadline.** `deadlines.ics` imports into Google Calendar, Apple
+  Calendar, or Outlook. Event ids are stable, so re-importing an updated file updates
+  the events instead of duplicating them.
+- **Work out what you need.** Enter the scores you already have and the grade
+  calculator says what average the remaining work has to hit. It does not clamp the
+  answer: if a target needs 112 percent on the final, it says so.
+
+Extraction is best effort by design. A model that is slow, unreachable, or bad at
+JSON will not stop a student from asking questions, which is the part that matters.
 
 ## Evaluation
 

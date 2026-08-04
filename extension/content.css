@@ -325,3 +325,69 @@
 #syllabusai-send:hover {
   background: #025e93;
 }
+
+/* Tabs and the course facts panel */
+.syllabusai-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid #e5e7eb;
+  background: #fff;
+}
+
+.syllabusai-tab {
+  border: none;
+  background: none;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.syllabusai-tab:hover { color: #374151; }
+
+.syllabusai-tab-active {
+  color: #0374b5;
+  border-bottom-color: #0374b5;
+}
+
+#syllabusai-facts {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #374151;
+}
+
+.syllabusai-facts-title {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.syllabusai-facts-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.syllabusai-facts-list li { margin-bottom: 4px; }
+
+.syllabusai-fact { margin: 8px 0 0; }
+
+.syllabusai-calendar-link {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 6px 10px;
+  background: #0374b5;
+  color: #fff;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.syllabusai-calendar-link:hover { background: #025e93; color: #fff; }

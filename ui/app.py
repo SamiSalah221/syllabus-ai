@@ -1,7 +1,14 @@
 import json
+import sys
+from pathlib import Path
 
 import requests
 import streamlit as st
+
+# Streamlit runs this file directly, so the repo root is not on the path.
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from src.grades import ScoredComponent, summarize  # noqa: E402
 
 API_URL = "http://localhost:8000"
 
@@ -56,6 +63,130 @@ def stream_answer(question, course_id):
     return fragments(), received
 
 
+def fetch_summary(course_id):
+    """Structured facts pulled out of the syllabus at ingestion time."""
+    try:
+        resp = requests.get(f"{API_URL}/courses/{course_id}/summary", timeout=30)
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+    except Exception:
+        return None
+
+
+def render_course_facts(summary, course_id):
+    """Key dates, the calendar download, and the grading breakdown."""
+    key_dates = summary.get("key_dates") or []
+    grading = summary.get("grading") or []
+
+    if not key_dates and not grading:
+        return
+
+    with st.expander("Course facts", expanded=False):
+        if key_dates:
+            st.markdown("**Key dates**")
+            st.dataframe(
+                [
+                    {
+                        "Date": d["date"],
+                        "What": d["title"],
+                        "Type": (d.get("kind") or "other").capitalize(),
+                    }
+                    for d in sorted(key_dates, key=lambda d: d["date"])
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )
+
+            try:
+                ics = requests.get(
+                    f"{API_URL}/courses/{course_id}/deadlines.ics", timeout=30
+                )
+                if ics.ok:
+                    st.download_button(
+                        "Add these to your calendar",
+                        data=ics.content,
+                        file_name=f"course_{course_id}_deadlines.ics",
+                        mime="text/calendar",
+                    )
+            except Exception:
+                pass
+
+        if grading:
+            st.markdown("**Grading**")
+            total = sum(c["weight_percent"] for c in grading)
+            st.dataframe(
+                [
+                    {"Component": c["name"], "Weight": f"{c['weight_percent']:g} percent"}
+                    for c in grading
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )
+            if abs(total - 100) > 0.5:
+                # Worth saying out loud rather than quietly showing wrong math.
+                st.caption(
+                    f"These add up to {total:g} percent, so the syllabus may list "
+                    "more components than were found."
+                )
+
+        for label, key in (
+            ("Late work", "late_policy"),
+            ("Office hours", "office_hours"),
+            ("Contact", "contact"),
+        ):
+            if summary.get(key):
+                st.markdown(f"**{label}:** {summary[key]}")
+
+
+def render_grade_calculator(grading, course_id):
+    """What do I need on what is left, which is the real week 14 question."""
+    if not grading:
+        return
+
+    with st.expander("Grade calculator", expanded=False):
+        st.caption(
+            "Enter the scores you already have. Leave anything ungraded blank."
+        )
+
+        components = []
+        for index, component in enumerate(grading):
+            columns = st.columns([3, 2, 2])
+            columns[0].markdown(f"**{component['name']}**")
+            columns[1].markdown(f"{component['weight_percent']:g} percent")
+            earned = columns[2].number_input(
+                "Your score",
+                min_value=0.0,
+                max_value=150.0,
+                value=None,
+                step=1.0,
+                key=f"grade_{course_id}_{index}",
+                label_visibility="collapsed",
+                placeholder="not graded",
+            )
+            components.append(
+                ScoredComponent(
+                    name=component["name"],
+                    weight_percent=float(component["weight_percent"]),
+                    earned_percent=earned,
+                )
+            )
+
+        target = st.slider("Target grade", 50, 100, 90, key=f"target_{course_id}")
+        result = summarize(components, float(target))
+
+        columns = st.columns(3)
+        columns[0].metric(
+            "Current grade",
+            f"{result['current_grade']:.1f}" if result["current_grade"] is not None else "n/a",
+        )
+        columns[1].metric("Points locked in", f"{result['points_locked_in']:.1f}")
+        columns[2].metric("Still to play for", f"{result['remaining_weight']:.0f}")
+
+        st.markdown(f"**{result['verdict']}**")
+
+
 def answer_without_streaming(question, course_id):
     """Fallback for when the streaming endpoint is unavailable."""
     resp = requests.post(
@@ -82,8 +213,8 @@ with st.sidebar:
 
     input_mode = st.radio(
         "Data source",
-        ["Canvas LMS", "Paste syllabus text"],
-        help="Use Canvas to pull your real syllabus, or paste text for a demo.",
+        ["Canvas LMS", "Upload or paste syllabus"],
+        help="Pull from Canvas, upload a PDF, or paste the text.",
     )
 
     if input_mode == "Canvas LMS":
@@ -121,12 +252,40 @@ with st.sidebar:
                     except Exception as e:
                         st.error(f"Ingestion failed: {e}")
 
-    else:  # Paste syllabus text
+    else:  # Upload or paste syllabus
         course_name = st.text_input("Course name", value="Demo Course")
         course_id = st.number_input("Course ID (any number)", value=99999, step=1)
+
+        uploaded = st.file_uploader("Upload a syllabus PDF", type=["pdf"])
+
+        if uploaded is not None and st.button("Ingest PDF"):
+            with st.spinner("Reading the PDF..."):
+                try:
+                    resp = requests.post(
+                        f"{API_URL}/ingest/pdf",
+                        data={"course_id": int(course_id), "course_name": course_name},
+                        files={
+                            "file": (uploaded.name, uploaded.getvalue(), "application/pdf")
+                        },
+                        timeout=300,
+                    )
+                    if resp.status_code == 400:
+                        st.error(resp.json().get("detail", "That PDF could not be read."))
+                    else:
+                        resp.raise_for_status()
+                        data = resp.json()
+                        st.success(
+                            f"Ingested {data['chunks_created']} chunks from "
+                            f"{data['characters_extracted']:,} characters"
+                        )
+                        st.session_state["active_course_id"] = course_id
+                        st.session_state["active_course_name"] = course_name
+                except Exception as e:
+                    st.error(f"Ingestion failed: {e}")
+
         syllabus_text = st.text_area(
-            "Paste your syllabus text here",
-            height=200,
+            "Or paste your syllabus text here",
+            height=180,
             placeholder="Paste the full text of your course syllabus...",
         )
 
@@ -140,7 +299,7 @@ with st.sidebar:
                             "course_name": course_name,
                             "syllabus_text": syllabus_text,
                         },
-                        timeout=60,
+                        timeout=300,
                     )
                     resp.raise_for_status()
                     data = resp.json()
@@ -160,6 +319,12 @@ course_name = st.session_state.get("active_course_name", "")
 
 if course_name:
     st.markdown(f"**Chatting about:** {course_name}")
+
+if course_id:
+    summary = fetch_summary(course_id)
+    if summary:
+        render_course_facts(summary, course_id)
+        render_grade_calculator(summary.get("grading") or [], course_id)
 
 # Initialize chat history
 if "messages" not in st.session_state:

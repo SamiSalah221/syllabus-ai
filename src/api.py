@@ -3,14 +3,17 @@ import logging
 from collections import OrderedDict
 from collections.abc import Iterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
+from src.calendar_export import to_ics
 from src.canvas_client import get_user_courses
+from src.extraction import load_summary
 from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
+from src.pdf import PdfTooLarge, PdfUnreadable, extract_text
 from src.retrieval import RetrievedChunk, has_course_data
 
 logging.basicConfig(level=logging.INFO)
@@ -105,6 +108,39 @@ def ingest_text(request: IngestTextRequest):
         raise HTTPException(status_code=500, detail="Ingestion failed")
 
 
+@app.post("/ingest/pdf")
+async def ingest_pdf(
+    course_id: int = Form(...),
+    course_name: str = Form(...),
+    file: UploadFile = File(...),
+):
+    """Ingest a syllabus from an uploaded PDF.
+
+    Declared before /ingest/{course_id}. FastAPI matches routes in declaration
+    order, so the parameterized route would otherwise swallow this one and try to
+    read "pdf" as a course id.
+    """
+    data = await file.read()
+
+    try:
+        text = extract_text(data)
+    except (PdfTooLarge, PdfUnreadable) as e:
+        # These messages describe the user's own file, so they are safe to return.
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        num_chunks = ingest_from_text(course_id, course_name, text)
+    except Exception:
+        logger.exception(f"PDF ingestion failed for course {course_id}")
+        raise HTTPException(status_code=500, detail="Ingestion failed")
+
+    return {
+        "status": "success",
+        "chunks_created": num_chunks,
+        "characters_extracted": len(text),
+    }
+
+
 @app.post("/ingest/{course_id}")
 def ingest(course_id: int):
     try:
@@ -139,6 +175,40 @@ def _require_course_data(course_id: int) -> None:
             status_code=404,
             detail="No syllabus data found. Please ingest the course syllabus first.",
         )
+
+
+@app.get("/courses/{course_id}/summary")
+def course_summary(course_id: int):
+    """Structured facts extracted from a syllabus at ingestion time."""
+    summary = load_summary(course_id)
+    if summary is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No summary for this course. Ingest the syllabus first.",
+        )
+    return summary
+
+
+@app.get("/courses/{course_id}/deadlines.ics")
+def course_deadlines(course_id: int):
+    """Every extracted date as a calendar file."""
+    summary = load_summary(course_id)
+    if summary is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No summary for this course. Ingest the syllabus first.",
+        )
+    if not summary.key_dates:
+        raise HTTPException(
+            status_code=404, detail="No dates were found in this syllabus."
+        )
+
+    filename = f"course_{course_id}_deadlines.ics"
+    return Response(
+        content=to_ics(summary),
+        media_type="text/calendar",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/chat", response_model=ChatResponse)

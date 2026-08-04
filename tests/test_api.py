@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 
 from src.api import app
+from src.extraction import CourseSummary
+from tests.test_calendar_and_pdf import one_page_pdf
 
 client = TestClient(app)
 
@@ -72,6 +74,93 @@ def test_chat_no_data(mock_has_data):
         json={"question": "When is the midterm?", "course_id": 999},
     )
     assert response.status_code == 404
+
+
+def _summary_payload(**overrides):
+    payload = {
+        "course_id": 1,
+        "course_name": "CSE 310",
+        "key_dates": [{"title": "Midterm Exam", "date": "2026-03-11", "kind": "exam"}],
+        "grading": [{"name": "Midterm Exam", "weight_percent": 25}],
+        "late_policy": "Ten percent per day.",
+    }
+    payload.update(overrides)
+    return CourseSummary(**payload)
+
+
+@patch("src.api.ingest_from_text")
+def test_ingest_pdf_extracts_and_ingests(mock_ingest):
+    mock_ingest.return_value = 3
+
+    response = client.post(
+        "/ingest/pdf",
+        data={"course_id": 1, "course_name": "CSE 310"},
+        files={
+            "file": (
+                "syllabus.pdf",
+                one_page_pdf("Midterm Exam: March 11, 2026"),
+                "application/pdf",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["chunks_created"] == 3
+    # The extracted text, not the raw bytes, is what gets ingested.
+    assert "Midterm Exam" in mock_ingest.call_args.args[2]
+
+
+def test_ingest_pdf_rejects_a_file_that_is_not_a_pdf():
+    response = client.post(
+        "/ingest/pdf",
+        data={"course_id": 1, "course_name": "CSE 310"},
+        files={"file": ("notes.txt", b"just some text", "application/pdf")},
+    )
+
+    assert response.status_code == 400
+    # This message describes the user's own file, so it is safe to show.
+    assert "could not be read" in response.json()["detail"]
+
+
+@patch("src.api.load_summary")
+def test_course_summary_returns_the_stored_facts(mock_load):
+    mock_load.return_value = _summary_payload()
+
+    response = client.get("/courses/1/summary")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["key_dates"][0]["date"] == "2026-03-11"
+    assert data["grading"][0]["weight_percent"] == 25
+
+
+@patch("src.api.load_summary")
+def test_course_summary_404_when_not_ingested(mock_load):
+    mock_load.return_value = None
+
+    assert client.get("/courses/999/summary").status_code == 404
+
+
+@patch("src.api.load_summary")
+def test_deadlines_ics_downloads_a_calendar(mock_load):
+    mock_load.return_value = _summary_payload()
+
+    response = client.get("/courses/1/deadlines.ics")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/calendar")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.text.startswith("BEGIN:VCALENDAR")
+    assert "DTSTART;VALUE=DATE:20260311" in response.text
+
+
+@patch("src.api.load_summary")
+def test_deadlines_ics_404_when_no_dates_were_found(mock_load):
+    mock_load.return_value = _summary_payload(key_dates=[])
+
+    response = client.get("/courses/1/deadlines.ics")
+    assert response.status_code == 404
+    assert "No dates" in response.json()["detail"]
 
 
 def _parse_sse(text):

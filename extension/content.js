@@ -137,6 +137,14 @@
     return sendToBackground({ type: "HEALTH_CHECK" });
   }
 
+  async function apiSummary(courseId) {
+    return sendToBackground({ type: "SUMMARY", courseId: parseInt(courseId) });
+  }
+
+  async function apiCalendarUrl(courseId) {
+    return sendToBackground({ type: "CALENDAR_URL", courseId: parseInt(courseId) });
+  }
+
   // --- Chat widget ---
 
   const courseId = getCourseIdFromUrl();
@@ -173,8 +181,13 @@
           </div>
           <button class="syllabusai-close" title="Close">&times;</button>
         </div>
+        <div class="syllabusai-tabs">
+          <button class="syllabusai-tab syllabusai-tab-active" data-tab="chat">Chat</button>
+          <button class="syllabusai-tab" data-tab="facts">Course facts</button>
+        </div>
         <div id="syllabusai-status"></div>
         <div id="syllabusai-messages"></div>
+        <div id="syllabusai-facts" class="syllabusai-hidden"></div>
         <form id="syllabusai-input">
           <input type="text" id="syllabusai-text" placeholder="Ask about your syllabus..." autocomplete="off" />
           <button type="submit" id="syllabusai-send" title="Send">
@@ -192,6 +205,116 @@
     document.getElementById("syllabusai-fab").addEventListener("click", togglePanel);
     document.querySelector(".syllabusai-close").addEventListener("click", togglePanel);
     document.getElementById("syllabusai-input").addEventListener("submit", handleSubmit);
+    root.querySelectorAll(".syllabusai-tab").forEach((tab) => {
+      tab.addEventListener("click", () => showTab(tab.dataset.tab));
+    });
+  }
+
+  function showTab(name) {
+    const root = document.getElementById("syllabusai-root");
+    root.querySelectorAll(".syllabusai-tab").forEach((tab) => {
+      tab.classList.toggle("syllabusai-tab-active", tab.dataset.tab === name);
+    });
+
+    const isChat = name === "chat";
+    document.getElementById("syllabusai-messages").classList.toggle("syllabusai-hidden", !isChat);
+    document.getElementById("syllabusai-input").classList.toggle("syllabusai-hidden", !isChat);
+    document.getElementById("syllabusai-facts").classList.toggle("syllabusai-hidden", isChat);
+
+    if (!isChat) loadFacts();
+  }
+
+  let factsLoaded = false;
+
+  async function loadFacts() {
+    if (factsLoaded) return;
+
+    const panel = document.getElementById("syllabusai-facts");
+    panel.textContent = "Loading course facts...";
+
+    const result = await apiSummary(courseId);
+    if (!result.success) {
+      panel.textContent =
+        "No course facts yet. Open the chat tab so the syllabus gets processed first.";
+      return;
+    }
+
+    factsLoaded = true;
+    renderFacts(panel, result.data);
+  }
+
+  function renderFacts(panel, summary) {
+    panel.textContent = "";
+
+    const dates = summary.key_dates || [];
+    const grading = summary.grading || [];
+
+    if (dates.length === 0 && grading.length === 0) {
+      panel.textContent = "Nothing structured was found in this syllabus.";
+      return;
+    }
+
+    if (dates.length > 0) {
+      panel.appendChild(sectionTitle("Key dates"));
+      const list = document.createElement("ul");
+      list.className = "syllabusai-facts-list";
+      dates
+        .slice()
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .forEach((d) => {
+          const item = document.createElement("li");
+          const when = document.createElement("strong");
+          when.textContent = d.date;
+          item.appendChild(when);
+          item.appendChild(document.createTextNode(" " + d.title));
+          list.appendChild(item);
+        });
+      panel.appendChild(list);
+
+      apiCalendarUrl(courseId).then((res) => {
+        if (!res.success) return;
+        const link = document.createElement("a");
+        link.className = "syllabusai-calendar-link";
+        link.href = res.url;
+        link.textContent = "Add these to your calendar";
+        link.setAttribute("download", "");
+        panel.appendChild(link);
+      });
+    }
+
+    if (grading.length > 0) {
+      panel.appendChild(sectionTitle("Grading"));
+      const list = document.createElement("ul");
+      list.className = "syllabusai-facts-list";
+      grading.forEach((c) => {
+        const item = document.createElement("li");
+        item.textContent = `${c.name}: ${c.weight_percent} percent`;
+        list.appendChild(item);
+      });
+      panel.appendChild(list);
+    }
+
+    [
+      ["Late work", summary.late_policy],
+      ["Office hours", summary.office_hours],
+      ["Contact", summary.contact],
+    ].forEach(([label, value]) => {
+      if (!value) return;
+      const paragraph = document.createElement("p");
+      paragraph.className = "syllabusai-fact";
+      const strong = document.createElement("strong");
+      strong.textContent = label + ": ";
+      paragraph.appendChild(strong);
+      paragraph.appendChild(document.createTextNode(value));
+      panel.appendChild(paragraph);
+    });
+  }
+
+  function sectionTitle(text) {
+    const heading = document.createElement("h4");
+    heading.className = "syllabusai-facts-title";
+    heading.textContent = text;
+    return heading;
   }
 
   function togglePanel() {

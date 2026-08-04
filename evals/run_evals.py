@@ -91,7 +91,8 @@ def build_index(corpus: dict[str, str], ids: dict[str, int]) -> int:
 
     pooled_chunks = []
     for name, text in sorted(corpus.items()):
-        chunks = ingest_from_text(ids[name], name, text)
+        # Retrieval evals must not spend an LLM call summarizing each syllabus.
+        chunks = ingest_from_text(ids[name], name, text, summarize=False)
         pooled_chunks.extend(chunk_syllabus_text(POOLED_COURSE_ID, name, text))
         print(f"  indexed {name}: {chunks} chunks")
 

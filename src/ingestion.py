@@ -89,7 +89,9 @@ def ingest_course(course_id: int) -> int:
 
     logger.info(f"Created {len(chunks)} chunks from {len(documents)} documents")
 
-    return _replace_course_chunks(course_id, chunks)
+    count = _replace_course_chunks(course_id, chunks)
+    _summarize(course_id, syllabus.course_name, syllabus.syllabus_text)
+    return count
 
 
 def chunk_syllabus_text(
@@ -109,7 +111,30 @@ def chunk_syllabus_text(
     return _chunk_documents(_build_documents(syllabus))
 
 
-def ingest_from_text(course_id: int, course_name: str, syllabus_text: str) -> int:
-    """Ingest syllabus from raw text (for demo/testing without Canvas)."""
+def _summarize(course_id: int, course_name: str, syllabus_text: str) -> None:
+    """Extract structured facts, never letting a failure break ingestion."""
+    if not syllabus_text.strip():
+        return
+
+    # Imported here so that ingesting does not require an LLM provider to be
+    # importable, which keeps the retrieval evals free of that dependency.
+    from src.extraction import extract_and_save
+
+    extract_and_save(course_id, course_name, syllabus_text)
+
+
+def ingest_from_text(
+    course_id: int, course_name: str, syllabus_text: str, summarize: bool = True
+) -> int:
+    """Ingest syllabus from raw text (for demo/testing without Canvas).
+
+    `summarize` is off in the evaluation harness, which measures retrieval and
+    should not spend an LLM call per syllabus.
+    """
     chunks = chunk_syllabus_text(course_id, course_name, syllabus_text)
-    return _replace_course_chunks(course_id, chunks)
+    count = _replace_course_chunks(course_id, chunks)
+
+    if summarize:
+        _summarize(course_id, course_name, syllabus_text)
+
+    return count

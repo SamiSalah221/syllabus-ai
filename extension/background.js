@@ -140,6 +140,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "SUMMARY") {
+    apiRequest(`/courses/${message.courseId}/summary`, "GET").then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "CALENDAR_URL") {
+    getBackendUrl().then((backendUrl) => {
+      sendResponse({
+        success: true,
+        url: `${backendUrl}/courses/${message.courseId}/deadlines.ics`,
+      });
+    });
+    return true;
+  }
+
   if (message.type === "HEALTH_CHECK") {
     apiRequest("/health", "GET").then(sendResponse);
     return true;
