@@ -1,45 +1,120 @@
 # Deploying the demo
 
-The hosted demo runs the same code as a local install, with `DEMO_MODE=1`. In that
-mode the Canvas endpoints and all ingestion are closed, the only courses that exist
+The hosted demo is the same code as a local install with `DEMO_MODE=1`. In that mode
+the Canvas endpoints and every ingestion path are closed, the only courses that exist
 are the five syllabi in `data/eval/syllabi/`, and rate limits are on because the API
 key belongs to whoever deployed it.
 
-Target is a Hugging Face Space on the free CPU tier. Nothing here is specific to
-Hugging Face except the port and the README frontmatter.
+## The constraint that rules out most free tiers
 
-## What you need
+**It needs about 700 MB of memory.** Measured 554 MB with the embedding model, the
+cross encoder, and the app all loaded, and torch is roughly 470 MB of that.
 
-- A Hugging Face account (free)
-- A Groq API key (free tier at https://console.groq.com)
+Anything advertising a 512 MB free tier will not run this, which quietly eliminates
+Render's free web services and several others. Check the memory number before
+believing a "free tier" claim.
 
-## Steps
+If the footprint ever needs to come down, replacing torch with ONNX Runtime for both
+models is the move: same models, a fraction of the memory, and a much smaller image.
+Not done, because nothing has needed it yet.
 
-**1. Create the Space**
+## Recommended: Azure Container Apps
 
-New Space, SDK **Docker**, hardware **CPU basic (free)**. Name it something like
-`syllabus-ai`.
+Azure for Students gives a 100 dollar credit with **no credit card**, just a student
+email, and Container Apps includes 180,000 vCPU seconds, 360,000 GiB seconds, and 2
+million requests free every month, scaling to zero when nobody is using it. At 0.5
+vCPU and 1 GiB that free grant is around 100 hours of actual request handling a
+month. A demo that gets clicked occasionally uses minutes of it.
 
-**2. Add the API key as a secret**
+### One time setup
 
-Settings, then Variables and secrets, then New secret:
+1. Claim the student credit at <https://azure.microsoft.com/free/students>.
+2. Install the Azure CLI, then:
 
+```bash
+az login
+az extension add --name containerapp --upgrade
+az provider register --namespace Microsoft.App
+az provider register --namespace Microsoft.OperationalInsights
+az group create --name syllabusai --location eastus
 ```
-OPENAI_COMPAT_API_KEY = <your Groq key>
+
+### Deploy
+
+From the repository root. This builds the root `Dockerfile` in the cloud, so no local
+Docker install is needed.
+
+```bash
+az containerapp up \
+  --name syllabusai \
+  --resource-group syllabusai \
+  --location eastus \
+  --source . \
+  --target-port 7860 \
+  --ingress external \
+  --env-vars DEMO_MODE=1 LLM_PROVIDER=openai_compat
 ```
 
-A secret, not a variable. Variables are visible to anyone who can see the Space.
+The first build takes a while, mostly torch and baking the models into the image.
 
-**3. Point the Space at this repository**
+### Add the API key as a secret
 
-Either push this repo to the Space remote, or connect the GitHub repo. The Space
-builds from `Dockerfile`, so rename or copy `Dockerfile.demo` to `Dockerfile` in
-whatever you push.
+Never as a plain environment variable, which is readable by anyone with portal
+access.
 
-**4. Give the Space a README with frontmatter**
+```bash
+az containerapp secret set \
+  --name syllabusai --resource-group syllabusai \
+  --secrets groq-key=<your Groq key>
 
-Hugging Face reads configuration out of the README's YAML header. The project's own
-README has no frontmatter, so add one to the copy the Space builds from:
+az containerapp update \
+  --name syllabusai --resource-group syllabusai \
+  --set-env-vars OPENAI_COMPAT_API_KEY=secretref:groq-key
+```
+
+### Give it enough memory
+
+The default allocation is smaller than this needs.
+
+```bash
+az containerapp update \
+  --name syllabusai --resource-group syllabusai \
+  --cpu 0.5 --memory 1.0Gi
+```
+
+Container Apps only accepts certain CPU and memory pairs. 0.5 vCPU with 1 GiB is the
+smallest that fits, and it stretches the free grant furthest.
+
+### Check it
+
+```bash
+az containerapp show --name syllabusai --resource-group syllabusai \
+  --query properties.configuration.ingress.fqdn -o tsv
+```
+
+That prints the public hostname. Then:
+
+```bash
+curl https://<hostname>/health
+curl https://<hostname>/courses
+```
+
+`/courses` should list five courses. An empty list means the syllabi did not make it
+into the image: confirm `data/eval/syllabi/` was copied.
+
+## Alternatives
+
+| Host | Free? | Notes |
+|---|---|---|
+| Azure Container Apps | Yes, plus student credit | No credit card with a student email |
+| Google Cloud Run | Yes, same size grant | Needs a card on file even to stay at zero |
+| Hugging Face Spaces | No, needs Pro at 9 dollars a month | Docker Spaces became paid. Recognisable domain for AI roles |
+| Render free tier | No | 512 MB, which this does not fit in |
+
+Hugging Face is still the option a recruiter recognises fastest. If the subscription
+is worth that to you, the same `Dockerfile` works: create a Docker Space, add
+`OPENAI_COMPAT_API_KEY` as a secret, and put this at the top of the README the Space
+builds from:
 
 ```yaml
 ---
@@ -53,36 +128,16 @@ pinned: false
 ---
 ```
 
-**5. Build**
-
-The first build takes a while, mostly downloading torch and baking the embedding and
-reranking models into the image. That is deliberate: models are cached at build time
-so the first visitor is not waiting on a download.
-
-## Checking it worked
-
-```bash
-curl https://<your-space>.hf.space/health
-curl https://<your-space>.hf.space/courses
-```
-
-`/courses` should list five courses. If it returns an empty list, the syllabi did not
-make it into the image: confirm `data/eval/syllabi/` was copied.
-
-Then open the Space and ask "When is the midterm?" about CSE 310.
-
 ## Things worth knowing
 
-- **Free Spaces sleep.** After a quiet spell the first request wakes the container
-  and can take around 30 seconds. The demo page says so rather than looking broken.
-- **Reranking costs about 660 ms per query on CPU.** Worth it locally. If the free
-  tier feels slow, `RERANK_ENABLED=false` trades roughly 0.23 of pooled hit@1 for the
-  time back, and `CANDIDATE_K=5` is the middle ground at about a quarter of the
-  reranking work for 0.031 hit@1.
+- **It sleeps.** Scaling to zero means the first request after a quiet spell waits for
+  a cold start, which for this image is tens of seconds. The demo page says so, so it
+  reads as waking up rather than broken.
+- **Reranking costs about 660 ms per query on a normal CPU**, and more on half a vCPU.
+  If it feels slow, `RERANK_ENABLED=false` gives the time back and costs about 0.23 of
+  pooled hit@1. `CANDIDATE_K=5` is the middle ground.
 - **The vector store lives inside the container** and is rebuilt on every cold start.
-  For five syllabi that is a few seconds. Space storage is ephemeral anyway.
-- **One worker on purpose.** Metrics and conversation state are in process, and the
-  free tier has a single core.
-- **Groq's free tier is 100,000 tokens a day**, shared across everyone using the
-  demo. The 10 requests a minute limit is what keeps one visitor from spending it in
-  a burst.
+  For five syllabi that takes seconds.
+- **One worker on purpose.** Metrics and conversation state are in process.
+- **Groq's free tier is 100,000 tokens a day**, shared by everyone using the demo. The
+  10 requests a minute limit is what stops one visitor spending it in a burst.
