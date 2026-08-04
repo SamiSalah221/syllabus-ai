@@ -25,13 +25,17 @@
     </div>
 
     <div class="help-section">
-      <p><strong>Setup:</strong></p>
+      <p><strong>If the backend is not running:</strong></p>
       <ol>
-        <li>Install & start <a href="https://ollama.com" target="_blank">Ollama</a></li>
-        <li>Run: <code>ollama pull llama3.2</code></li>
-        <li>Start backend: <code>uvicorn src.api:app</code></li>
-        <li>Open any Canvas course page</li>
+        <li>Start it: <code>uvicorn src.api:app</code></li>
+        <li>Open a Canvas course page and refresh</li>
       </ol>
+      <p class="help-note">
+        The server answers with a local model through Ollama, or with any
+        OpenAI compatible API. Either way your syllabus goes only to the address
+        above.
+        <a href="https://github.com/SamiSalah221/syllabus-ai#quick-start" target="_blank">Setup guide</a>
+      </p>
     </div>
   </div>
 

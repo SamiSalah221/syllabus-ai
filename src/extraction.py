@@ -19,7 +19,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from src.config import DATA_DIR
+from src.config import DATA_DIR, EXTRACTION_MAX_CHARS
 from src.llm import get_provider
 
 logger = logging.getLogger(__name__)
@@ -123,19 +123,57 @@ def save_summary(summary: CourseSummary) -> None:
     )
 
 
+def _looks_like_a_size_limit(error: Exception) -> bool:
+    """Whether a provider rejected the request for being too large.
+
+    Real syllabi run past the per minute token limits of free tiers. Groq answers
+    with a 413 and a rate_limit_exceeded code, which is worth distinguishing from
+    a genuine failure because a shorter request will succeed.
+    """
+    message = str(error).lower()
+    return "413" in message or "too large" in message or "rate_limit" in message
+
+
 def extract_summary(course_id: int, course_name: str, syllabus_text: str) -> CourseSummary:
     """Ask the model for the structured facts, retrying once if it does not parse.
 
     The whole syllabus is sent rather than retrieved chunks, because the point is
-    to catch every date, and chunking is exactly what scatters them.
+    to catch every date, and chunking is exactly what scatters them. It is capped
+    at EXTRACTION_MAX_CHARS first: a real syllabus can exceed the tokens per minute
+    a free tier allows, and a truncated extraction beats none at all.
     """
-    messages = [
-        {"role": "system", "content": EXTRACTION_PROMPT},
-        {"role": "user", "content": f"Syllabus:\n{syllabus_text}"},
-    ]
+    text = syllabus_text[:EXTRACTION_MAX_CHARS]
+    if len(syllabus_text) > EXTRACTION_MAX_CHARS:
+        logger.info(
+            f"Syllabus for course {course_id} is {len(syllabus_text)} characters, "
+            f"extracting from the first {EXTRACTION_MAX_CHARS}"
+        )
 
     provider = get_provider()
-    raw = provider.chat(messages, temperature=0.0)
+
+    def ask(body: str) -> str:
+        return provider.chat(
+            [
+                {"role": "system", "content": EXTRACTION_PROMPT},
+                {"role": "user", "content": f"Syllabus:\n{body}"},
+            ],
+            temperature=0.0,
+        )
+
+    try:
+        raw = ask(text)
+    except Exception as e:
+        if not _looks_like_a_size_limit(e):
+            raise
+        # Halve it and try once more rather than losing the summary entirely.
+        text = text[: len(text) // 2]
+        logger.info(f"Provider rejected the size, retrying course {course_id} at {len(text)} chars")
+        raw = ask(text)
+
+    messages = [
+        {"role": "system", "content": EXTRACTION_PROMPT},
+        {"role": "user", "content": f"Syllabus:\n{text}"},
+    ]
 
     for attempt in (1, 2):
         try:

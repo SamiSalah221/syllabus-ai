@@ -114,6 +114,51 @@ def test_extract_summary_gives_up_after_the_second_failure(mock_get_provider):
 
 
 @patch("src.extraction.get_provider")
+def test_long_syllabus_is_truncated_before_sending(mock_get_provider):
+    """Real syllabi run past the tokens per minute a free tier allows. A truncated
+    extraction beats the 413 that a full one produced."""
+    from src.config import EXTRACTION_MAX_CHARS
+
+    provider = _provider_saying(json.dumps(VALID_PAYLOAD))
+    mock_get_provider.return_value = provider
+
+    extract_summary(1, "CSE 310", "x" * (EXTRACTION_MAX_CHARS * 3))
+
+    sent = provider.chat.call_args.args[0][-1]["content"]
+    assert len(sent) <= EXTRACTION_MAX_CHARS + 200  # plus the prompt wrapper
+
+
+@patch("src.extraction.get_provider")
+def test_a_size_rejection_is_retried_smaller(mock_get_provider):
+    provider = MagicMock()
+    provider.chat.side_effect = [
+        Exception("Error code: 413 - Request too large ... rate_limit_exceeded"),
+        json.dumps(VALID_PAYLOAD),
+    ]
+    mock_get_provider.return_value = provider
+
+    summary = extract_summary(1, "CSE 310", "y" * 20000)
+
+    assert summary.key_dates[0].title == "Midterm Exam"
+    first = len(provider.chat.call_args_list[0].args[0][-1]["content"])
+    second = len(provider.chat.call_args_list[1].args[0][-1]["content"])
+    assert second < first, "the retry has to be smaller or it fails the same way"
+
+
+@patch("src.extraction.get_provider")
+def test_a_failure_that_is_not_about_size_is_not_retried_smaller(mock_get_provider):
+    provider = MagicMock()
+    provider.chat.side_effect = Exception("Connection refused")
+    mock_get_provider.return_value = provider
+
+    with pytest.raises(Exception, match="Connection refused"):
+        extract_summary(1, "CSE 310", "text")
+
+    # Shrinking the input would not fix a network error.
+    assert provider.chat.call_count == 1
+
+
+@patch("src.extraction.get_provider")
 def test_extract_and_save_swallows_failures(mock_get_provider):
     """Ingestion must survive a model that cannot produce JSON, because
     answering questions matters more than the extras."""

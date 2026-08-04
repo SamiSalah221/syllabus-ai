@@ -38,6 +38,11 @@ def active_model_name() -> str:
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
+# How much syllabus to send when extracting dates and grading. Roughly 4,000
+# tokens, which stays under the per minute limits free tiers impose. A real
+# syllabus can exceed that, and a truncated extraction is better than none.
+EXTRACTION_MAX_CHARS = int(os.getenv("EXTRACTION_MAX_CHARS", "16000"))
+
 # Retrieval
 RETRIEVAL_K = 5
 

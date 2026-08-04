@@ -118,3 +118,10 @@ h1 {
 .help-section a {
   color: #0374b5;
 }
+
+.help-note {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #6b7280;
+}

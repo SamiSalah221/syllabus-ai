@@ -393,16 +393,29 @@ def chat_stream(request: Request, body: ChatRequest):
 
 
 @app.get("/", include_in_schema=False)
-def demo_page():
-    """Serve the demo page when there is one.
+def root():
+    """The demo page, but only when this is actually a demo deployment.
 
-    Mounted last so it can never shadow an API route. Without the static folder,
-    which is the normal case for a local install, this just points at the docs.
+    Serving it locally was actively confusing: it lists five sample courses that
+    have nothing to do with the syllabi the user has ingested, so it looked like
+    a second, broken interface. Locally this points at the things that are real.
     """
     index = STATIC_DIR / "index.html"
-    if not index.exists():
-        return {"service": "SyllabusAI", "docs": "/docs", "health": "/health"}
-    return FileResponse(index)
+    if DEMO_MODE and index.exists():
+        return FileResponse(index)
+
+    return {
+        "service": "SyllabusAI",
+        "mode": "local",
+        "hint": (
+            "This is the API. The interfaces are the Chrome extension and the "
+            "Streamlit app."
+        ),
+        "streamlit_ui": "http://localhost:8501",
+        "api_docs": "/docs",
+        "health": "/health",
+        "metrics": "/metrics",
+    }
 
 
 if __name__ == "__main__":

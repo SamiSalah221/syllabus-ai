@@ -58,6 +58,15 @@ def check() -> tuple[dict, list[str]]:
     if not description:
         problems.append("description is empty")
 
+    # The mock Canvas server used for local testing must never reach the store.
+    for script in manifest.get("content_scripts", []):
+        for pattern in script.get("matches", []):
+            if "localhost" in pattern or "127.0.0.1" in pattern:
+                problems.append(
+                    f"content script still matches a local test server: {pattern}. "
+                    "Remove it before packaging (see scripts/mock_canvas.py)."
+                )
+
     # Permissions that nothing uses invite a reviewer's question. Matching on the
     # bare permission name is not good enough: "tabs" appears inside the CSS class
     # syllabusai-tabs, so the check has to look for the API call itself.
