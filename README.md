@@ -1,5 +1,10 @@
 # SyllabusAI
 
+[![CI](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/badge/coverage-86%25-brightgreen)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
+[![pooled hit@1](https://img.shields.io/badge/pooled%20hit%401-0.862-blue)](#evaluation)
+[![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
 > Never read a syllabus again. Just ask SyllabusAI.
 
 A RAG-powered chatbot that connects to **Canvas LMS**, ingests your course syllabi, and lets you ask natural language questions like:
@@ -20,26 +25,46 @@ thinking, and every answer comes with the passage it was drawn from.
 
 ![The demo, answering a question about a syllabus with its sources and key dates](docs/demo.png)
 
-<!-- ![Demo GIF](demo.gif) -->
 
 ## Architecture
 
+```mermaid
+flowchart TB
+    subgraph clients [Ways in]
+        ext[Chrome extension<br/>on Canvas pages]
+        ui[Streamlit app]
+        web[Demo page]
+    end
+
+    api[FastAPI backend]
+
+    subgraph ingest [Ingestion, once per course]
+        src[Canvas page, PDF, or pasted text]
+        chunk[Chunker]
+        embed[MiniLM embeddings]
+        store[(ChromaDB<br/>cosine)]
+        extract[Structured extraction<br/>dates, grading, policies]
+    end
+
+    subgraph answer [Answering, once per question]
+        dense[Dense search<br/>top 20 candidates]
+        rerank[Cross encoder rerank<br/>top 5]
+        gen[LLM<br/>Ollama or any OpenAI compatible API]
+    end
+
+    clients --> api
+    api --> src --> chunk --> embed --> store
+    src --> extract
+    api --> dense
+    store --> dense --> rerank --> gen
+    gen -->|tokens over SSE| clients
+    rerank -->|cited passages| clients
+    extract -->|calendar file| clients
 ```
-Canvas Course Page (*.instructure.com/courses/*)
-  │
-  ├── Chrome Extension (content script)
-  │   ├── Extracts course_id from URL
-  │   ├── Fetches syllabus using session cookies (no API token needed)
-  │   └── Injects floating chat widget into Canvas pages
-  │
-  └── Service Worker (background.js)
-      └── Proxies requests to local backend
-            │
-            ▼
-      FastAPI Backend (localhost:8000)
-        ├── Ingestion ──> Chunker ──> Embeddings ──> ChromaDB
-        └── Chat ──> Retriever ──> LLM (Ollama) ──> Answer
-```
+
+Retrieval is two stages on purpose: dense search casts a wide net, then a cross
+encoder reorders what it found. That second stage is what took pooled hit@1 from
+0.631 to 0.862, and the [Evaluation](#evaluation) section has the rest of the table.
 
 ## Tech Stack
 
@@ -100,7 +125,7 @@ uvicorn src.api:app --reload
 streamlit run ui/app.py
 ```
 
-### 6. Open http://localhost:8501 and start chatting!
+### 6. Open http://localhost:8501
 
 ## Chrome Extension (Recommended)
 
@@ -145,14 +170,12 @@ docker-compose up --build
 
 > Note: Ollama must be running on the host. The containers connect to it via `host.docker.internal:11434`.
 
-### Demo without Canvas
-
-You can try SyllabusAI without a Canvas account:
+### Without a Canvas account
 
 1. Start Ollama, the API, and the UI
-2. In the sidebar, select "Paste syllabus text"
-3. Paste any syllabus text and click "Ingest"
-4. Start asking questions!
+2. In the sidebar, choose "Upload or paste syllabus"
+3. Upload a syllabus PDF, or paste the text
+4. Ask away
 
 ## API Endpoints
 
@@ -160,7 +183,7 @@ You can try SyllabusAI without a Canvas account:
 |--------|----------|-------------|
 | GET | `/health` | Health check |
 | GET | `/metrics` | Request counts, error rate, latency percentiles |
-| GET | `/courses` | List Canvas courses |
+| GET | `/courses` | List Canvas courses, or the bundled ones in demo mode |
 | POST | `/ingest/{course_id}` | Ingest syllabus from Canvas |
 | POST | `/ingest/text` | Ingest pasted syllabus text |
 | POST | `/ingest/pdf` | Ingest a syllabus from an uploaded PDF |
@@ -380,26 +403,40 @@ pytest tests/ -v
 ```
 syllabus-ai/
 ├── src/
-│   ├── canvas_client.py    # Canvas API integration
-│   ├── ingestion.py        # Document chunking + embedding
-│   ├── retrieval.py        # Vector similarity search
-│   ├── generation.py       # LLM answer generation (Ollama)
-│   ├── config.py           # Settings
-│   └── api.py              # FastAPI endpoints
-├── extension/              # Chrome extension (Canvas integration)
-│   ├── manifest.json       # Manifest V3 config
-│   ├── content.js          # Injected chat widget on Canvas pages
-│   ├── content.css         # Chat widget styles
-│   ├── background.js       # Service worker (API proxy)
-│   ├── popup.html/js/css   # Extension popup (settings)
-│   └── icons/              # Extension icons
-├── ui/
-│   └── app.py              # Streamlit chat interface
-├── tests/                  # pytest test suite
-├── Dockerfile
-├── docker-compose.yml
-└── .github/workflows/ci.yml
+│   ├── api.py              FastAPI endpoints, timing, rate limits
+│   ├── canvas_client.py    Canvas API integration
+│   ├── ingestion.py        Chunking and indexing
+│   ├── store.py            Chroma collections and the embedding model
+│   ├── retrieval.py        Dense search, then reranking
+│   ├── ranking.py          Cross encoder
+│   ├── generation.py       Prompt assembly, answers and streams
+│   ├── llm.py              Provider interface, Ollama and OpenAI compatible
+│   ├── extraction.py       Dates, grading, and policies as structured data
+│   ├── calendar_export.py  Deadlines as an .ics file
+│   ├── grades.py           What you need on what is left
+│   ├── pdf.py              PDF text extraction with limits
+│   ├── observability.py    Counters and latency percentiles
+│   ├── demo.py             Read only public deployment
+│   └── config.py           Settings, all overridable by environment
+├── evals/                  Golden set runner, metrics, LLM judge, thresholds
+├── data/eval/              Five syllabi and 71 golden questions
+├── extension/              Manifest V3 Chrome extension
+├── ui/app.py               Streamlit interface
+├── static/index.html       Demo page, no build step
+├── scripts/                Extension packaging
+├── tests/                  139 tests
+├── docs/                   Deployment, store listing, privacy policy
+├── DECISIONS.md            Why it is built this way, including what was removed
+└── CLAUDE.md               Notes for whoever works on this next
 ```
+
+## Reading further
+
+- [DECISIONS.md](DECISIONS.md) covers why each choice was made, what the numbers
+  were, and what got deleted for failing to earn its place.
+- [docs/DEPLOY.md](docs/DEPLOY.md) covers putting the demo on a free host.
+- [CLAUDE.md](CLAUDE.md) holds the findings that would otherwise be rediscovered the
+  hard way.
 
 ## License
 
