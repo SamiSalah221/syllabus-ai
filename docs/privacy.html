@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Privacy Policy, SyllabusAI for Canvas</title>
+<meta name="description" content="What the SyllabusAI Chrome extension reads, where it sends it, and what it stores." />
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.65;
+    color: #2d3b45;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 24px 80px;
+  }
+  h1 { font-size: 26px; margin-bottom: 4px; }
+  h2 { font-size: 18px; margin-top: 34px; }
+  .updated { color: #6b7280; font-size: 14px; margin-top: 0; }
+  ul { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  code {
+    background: #f3f4f6;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 90%;
+  }
+  .callout {
+    background: #f7f9fb;
+    border-left: 3px solid #0374b5;
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 20px 0;
+  }
+  a { color: #0374b5; }
+  footer { margin-top: 44px; color: #6b7280; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<h1>Privacy Policy</h1>
+<p class="updated">SyllabusAI for Canvas. Last updated 3 August 2026.</p>
+
+<div class="callout">
+  <strong>The short version.</strong> The extension reads the syllabus on the Canvas
+  page you are viewing and sends it to a server address that you choose. By default
+  that address is <code>http://localhost:8000</code>, a server running on your own
+  computer, so nothing leaves your machine. There is no analytics, no tracking, and
+  no account.
+</div>
+
+<h2>What the extension reads</h2>
+<ul>
+  <li>The text of the syllabus page for the Canvas course you are currently viewing,
+      along with the assignment names listed on it.</li>
+  <li>The course id from the page address, and the course name from the page.</li>
+  <li>The questions you type into the chat box.</li>
+</ul>
+<p>
+  It reads these only on <code>*.instructure.com</code> course pages, and only when
+  you open the chat panel. It does not read any other page, and it does not read your
+  grades, your messages, or anyone else's work.
+</p>
+
+<h2>Where that goes</h2>
+<p>
+  To the backend address configured in the extension settings, and nowhere else. That
+  address defaults to <code>http://localhost:8000</code>, which is a SyllabusAI server
+  running on your own computer. In that setup your syllabus and your questions never
+  leave your machine.
+</p>
+<p>
+  If you change that address to point at a server on the internet, then your syllabus
+  text and your questions are sent to whoever runs that server. That is your choice
+  and your responsibility to make knowingly. The extension does not have a default
+  remote server, and the author does not operate one that the extension talks to.
+</p>
+<p>
+  If you configure your own server to use a cloud model provider, your syllabus text
+  and questions are sent on to that provider so it can produce an answer. Which
+  provider, if any, is entirely down to how you set your server up.
+</p>
+
+<h2>What is stored on your computer</h2>
+<p>Using Chrome's extension storage, on your device only:</p>
+<ul>
+  <li>The backend address you set.</li>
+  <li>A small flag per course recording that its syllabus has already been processed,
+      so it is not sent again every time you open the panel.</li>
+</ul>
+<p>
+  Removing the extension removes both. Chat history is not stored by the extension:
+  it lives in the page and disappears when you close the tab.
+</p>
+
+<h2>What is not collected</h2>
+<ul>
+  <li>No analytics, telemetry, or usage tracking of any kind.</li>
+  <li>No advertising identifiers, and no data sold or shared with anyone.</li>
+  <li>No account, email address, or password. There is nothing to sign up for.</li>
+  <li>No Canvas credentials. The extension reads the page you are already signed in
+      to and never sees your password or session token.</li>
+</ul>
+
+<h2>Permissions, and why each one exists</h2>
+<ul>
+  <li><code>storage</code>: to remember your backend address and which courses have
+      been processed.</li>
+  <li><code>https://*.instructure.com/*</code>: to read the syllabus on the Canvas
+      page you are viewing, and to show the chat panel there.</li>
+  <li><code>http://localhost:8000/*</code> and <code>http://127.0.0.1:8000/*</code>:
+      to talk to a SyllabusAI server running on your own computer.</li>
+</ul>
+
+<h2>Children</h2>
+<p>
+  The extension is intended for university and college students and is not directed at
+  children under 13. It collects no personal information from anyone.
+</p>
+
+<h2>Changes</h2>
+<p>
+  If this policy changes, the updated version will be published at this address with a
+  new date at the top. The source is public, so any change to what the extension does
+  is visible in the repository history.
+</p>
+
+<h2>Contact</h2>
+<p>
+  Questions, or something here that does not match what you observe: open an issue at
+  <a href="https://github.com/SamiSalah221/syllabus-ai/issues">the project repository</a>.
+</p>
+
+<footer>
+  SyllabusAI is open source under the MIT licence.
+  <a href="https://github.com/SamiSalah221/syllabus-ai">View the code</a>.
+</footer>
+
+</body>
+</html>

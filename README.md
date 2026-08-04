@@ -106,6 +106,15 @@ streamlit run ui/app.py
 
 The Chrome extension injects a chat widget directly into Canvas LMS course pages, so there is no need to switch tabs.
 
+The extension reads only the syllabus page of the Canvas course you are looking at,
+and sends it to the backend address you configure, which defaults to your own
+computer. The full statement is in
+[the privacy policy](https://samisalah221.github.io/syllabus-ai/privacy.html).
+
+To build the store package: `python scripts/package_extension.py`. It refuses to
+build if the manifest declares a permission nothing calls, or a description over the
+store's limit.
+
 ### Install the Extension
 
 1. Open `chrome://extensions` in Chrome

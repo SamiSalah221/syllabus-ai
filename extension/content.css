@@ -391,3 +391,17 @@
 }
 
 .syllabusai-calendar-link:hover { background: #025e93; color: #fff; }
+
+.syllabusai-retry {
+  border: 1px solid currentColor;
+  background: none;
+  color: inherit;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.syllabusai-retry:hover { background: rgba(0, 0, 0, 0.06); }

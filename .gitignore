@@ -42,5 +42,8 @@ htmlcov/
 # Local staging area for files replaced or retired, purged by hand
 .trash/
 
+# Packaged extension zips, rebuilt by scripts/package_extension.py
+build/
+
 # Docker
 docker-compose.override.yml

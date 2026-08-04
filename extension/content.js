@@ -343,7 +343,12 @@
 
     const health = await apiHealthCheck();
     if (!health.success) {
-      setStatus("error", "Backend is not running. Start the SyllabusAI server first.");
+      // The most common first run problem, so say what to do about it.
+      setStatus(
+        "error",
+        "Cannot reach the SyllabusAI server. Start it, then use Refresh below."
+      );
+      showRetry();
       isIngesting = false;
       return;
     }
@@ -364,13 +369,15 @@
       if (result.success) {
         isIngested = true;
         chrome.storage.local.set({ [`ingested_${courseId}`]: true });
-        setStatus("success", "Ready! Ask me anything about this course.");
+        setStatus("success", "Ready. Ask anything about this course.");
         setTimeout(() => setStatus("hidden", ""), 3000);
       } else {
-        setStatus("error", result.error || "Failed to process syllabus.");
+        setStatus("error", result.error || "Could not process this syllabus.");
+        showRetry();
       }
     } catch (err) {
-      setStatus("error", "Failed to fetch syllabus: " + err.message);
+      setStatus("error", "Could not read the syllabus from this page.");
+      showRetry();
     }
 
     isIngesting = false;
@@ -535,6 +542,27 @@
     }
     status.className = `syllabusai-status syllabusai-status-${type}`;
     status.textContent = message;
+  }
+
+  // Offers a way out of a stuck state: the server was down, or the syllabus
+  // changed and the cached "already ingested" flag is now wrong.
+  function showRetry() {
+    const status = document.getElementById("syllabusai-status");
+    const button = document.createElement("button");
+    button.className = "syllabusai-retry";
+    button.type = "button";
+    button.textContent = "Refresh this syllabus";
+    button.addEventListener("click", reingest);
+    status.appendChild(document.createTextNode(" "));
+    status.appendChild(button);
+  }
+
+  async function reingest() {
+    if (isIngesting) return;
+    isIngested = false;
+    factsLoaded = false;
+    chrome.storage.local.remove(`ingested_${courseId}`);
+    await ingestCurrentCourse();
   }
 
   function escapeHtml(text) {
