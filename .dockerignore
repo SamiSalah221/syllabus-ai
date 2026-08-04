@@ -1,0 +1,41 @@
+# Keeps the build context small. Without this, a cloud build uploads the whole
+# working directory, and .venv alone is several gigabytes.
+
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+
+.git/
+.github/
+
+# Vector stores and summaries are rebuilt at startup. The eval syllabi are not
+# ignored here, because the demo serves them.
+data/chroma/
+data/eval/workspace/
+data/runtime/
+data/summaries/
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+.trash/
+.playwright-mcp/
+build/
+docs/
+tests/
+ui/
+scripts/
+
+.env
+*.md
+!README.md
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
