@@ -1,0 +1,65 @@
+name: Publish demo image
+
+# Azure for Students blocks ACR Tasks, so the image cannot be built inside Azure
+# by `az containerapp up --source`. It is built here instead and published to
+# GitHub's container registry, which Azure Container Apps then pulls.
+#
+# Also means no local Docker install is needed to ship a new version.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - "src/**"
+      - "evals/**"
+      - "static/**"
+      - "data/eval/syllabi/**"
+      - "data/demo_summaries/**"
+      - ".github/workflows/publish-image.yml"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          # Layer caching keeps rebuilds short, since torch and the models are
+          # the slow part and rarely change.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Report the image
+        run: |
+          echo "Pushed ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+          echo "Deploy it with:"
+          echo "  az containerapp update --name syllabusai --resource-group syllabusai \\"
+          echo "    --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
