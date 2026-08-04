@@ -162,6 +162,41 @@ of problem from the demo path.
   nothing. Verified live: the UI matched the unit tests exactly (85.6 current,
   47.1 locked in, 95.3 needed).
 
+### Production polish (Phase 5)
+
+- `/metrics` is in process only: counters plus a 500 sample latency window. It
+  resets when the server restarts, which is fine for its purpose and is the honest
+  thing to say about it. Prometheus is the upgrade path, not a rewrite.
+- Rate limiting is **off by default** so local work is never throttled, and on for
+  the hosted demo where the API key belongs to the operator. slowapi keys on the
+  client address and needs `request: Request` in the endpoint signature, which is
+  why the pydantic body parameter is named `body` rather than `request`.
+- mypy runs over `src` only. Third party modules are listed with
+  `follow_imports = "skip"` rather than merely `ignore_missing_imports`, because
+  mypy will otherwise read their source.
+- Coverage floor is 85 percent, enforced through `pyproject.toml` so a local
+  `pytest` fails the same way CI does.
+
+### Corrupt files in the local virtualenv
+
+Three files under `.venv/Lib/site-packages/torch/nn/utils/` are damaged: 47494
+null bytes of 59782 in `prune.py`, 7751 of 11847 in `stateless.py`, and
+`_named_member_accessor.py` is entirely nulls. Corruption starts at byte 4096, a
+block boundary, which is the signature of a lost buffered write on the USB drive.
+
+Everything still runs because Python loads the cached bytecode in `__pycache__`.
+Clearing that cache, or changing Python version, would break torch and therefore
+sentence-transformers and therefore the whole project. `fsutil dirty query E:`
+returns NOT Dirty, so chkdsk has nothing to fix: chkdsk repairs metadata, not file
+contents. The repair is a reinstall:
+
+```bash
+./.venv/Scripts/python.exe -m pip install --force-reinstall --no-deps \
+  torch==2.10.0+cpu --index-url https://download.pytorch.org/whl/cpu
+```
+
+CI is unaffected because it installs into a fresh environment on Linux.
+
 ### Verification notes
 
 - Streamlit renders its radios and buttons as hidden inputs behind styled labels.

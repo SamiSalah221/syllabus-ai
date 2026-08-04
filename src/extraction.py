@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from datetime import date
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -100,7 +101,7 @@ def _extract_json(raw: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
-def summary_path(course_id: int) -> "object":
+def summary_path(course_id: int) -> Path:
     return SUMMARY_DIR / f"course_{course_id}.json"
 
 

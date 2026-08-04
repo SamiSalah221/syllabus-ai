@@ -14,3 +14,47 @@ select = ["E", "F", "I", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+addopts = "--cov=src --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["src/__init__.py"]
+
+[tool.coverage.report]
+# Enforced in CI. Raise it when the suite earns it rather than lowering it.
+fail_under = 85
+show_missing = true
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+
+# These ship without type information, or are too large to be worth analysing.
+# Their absence should not drown out real findings in our own code, and skipping
+# rather than silencing means mypy never reads their source at all.
+[[tool.mypy.overrides]]
+module = [
+    "chromadb.*",
+    "langchain.*",
+    "langchain_chroma.*",
+    "langchain_core.*",
+    "langchain_huggingface.*",
+    "langchain_text_splitters.*",
+    "sentence_transformers.*",
+    "torch.*",
+    "numpy.*",
+    "canvasapi.*",
+    "ollama.*",
+    "openai.*",
+    "icalendar.*",
+    "slowapi.*",
+    "pypdf.*",
+    "bs4.*",
+    "streamlit.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"

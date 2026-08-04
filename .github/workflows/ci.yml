@@ -25,6 +25,10 @@ jobs:
       - name: Lint with ruff
         run: ruff check src/ tests/ evals/
 
+      - name: Type check with mypy
+        run: mypy
+
+      # Coverage floor is set in pyproject.toml and fails the build when missed.
       - name: Run tests
         run: pytest tests/ -v
 

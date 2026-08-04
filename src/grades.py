@@ -27,19 +27,29 @@ def current_grade(components: list[ScoredComponent]) -> float | None:
     This is the number a student wants mid semester: how they are doing so far,
     not what they would get if every ungraded item were a zero.
     """
-    graded = [c for c in components if c.is_graded]
-    weight = sum(c.weight_percent for c in graded)
+    # Checking earned_percent directly rather than through is_graded so the type
+    # checker can see that the multiplication below is safe.
+    graded = [
+        (c.earned_percent, c.weight_percent)
+        for c in components
+        if c.earned_percent is not None
+    ]
+    weight = sum(w for _, w in graded)
     if weight <= 0:
         return None
 
-    earned = sum(c.earned_percent * c.weight_percent for c in graded)
+    earned = sum(e * w for e, w in graded)
     return round(earned / weight, 2)
 
 
 def points_locked_in(components: list[ScoredComponent]) -> float:
     """Percentage points of the final grade already earned."""
     return round(
-        sum(c.earned_percent * c.weight_percent / 100 for c in components if c.is_graded),
+        sum(
+            c.earned_percent * c.weight_percent / 100
+            for c in components
+            if c.earned_percent is not None
+        ),
         4,
     )
 

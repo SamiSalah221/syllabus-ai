@@ -65,3 +65,14 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # API
 API_HOST = "0.0.0.0"
 API_PORT = 8000
+
+# Request limits. Generous for real use, small enough that a single request
+# cannot tie the process up.
+MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "2000"))
+MAX_SYLLABUS_CHARS = int(os.getenv("MAX_SYLLABUS_CHARS", "200000"))
+
+# Rate limiting. Off by default so local development is never throttled, and on
+# for the hosted demo where the API key is the operator's.
+RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", False)
+CHAT_RATE_LIMIT = os.getenv("CHAT_RATE_LIMIT", "30/minute")
+INGEST_RATE_LIMIT = os.getenv("INGEST_RATE_LIMIT", "10/minute")

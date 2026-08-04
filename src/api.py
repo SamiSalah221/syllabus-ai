@@ -1,18 +1,31 @@
 import json
 import logging
+import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Iterator
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 from src.calendar_export import to_ics
 from src.canvas_client import get_user_courses
+from src.config import (
+    CHAT_RATE_LIMIT,
+    INGEST_RATE_LIMIT,
+    MAX_QUESTION_CHARS,
+    MAX_SYLLABUS_CHARS,
+    RATE_LIMIT_ENABLED,
+)
 from src.extraction import load_summary
 from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
+from src.observability import metrics
 from src.pdf import PdfTooLarge, PdfUnreadable, extract_text
 from src.retrieval import RetrievedChunk, has_course_data
 
@@ -34,6 +47,57 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Keyed by client address. Limits apply only when RATE_LIMIT_ENABLED, so local
+# development is never throttled while the hosted demo can protect its API key.
+limiter = Limiter(key_func=get_remote_address, enabled=RATE_LIMIT_ENABLED)
+app.state.limiter = limiter
+
+
+@app.exception_handler(RateLimitExceeded)
+def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Too many requests. Give it a minute and try again."},
+    )
+
+
+@app.middleware("http")
+async def observe_requests(request: Request, call_next):
+    """Time every request, tag it with an id, and record it for /metrics."""
+    request_id = uuid.uuid4().hex[:8]
+    started = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+        status = response.status_code
+    except Exception:
+        elapsed = (time.perf_counter() - started) * 1000
+        metrics.record(request.url.path, 500, elapsed)
+        logger.exception(
+            f"request_id={request_id} {request.method} {request.url.path} "
+            f"status=500 duration_ms={elapsed:.1f}"
+        )
+        raise
+
+    elapsed = (time.perf_counter() - started) * 1000
+    metrics.record(request.url.path, status, elapsed)
+    response.headers["X-Request-ID"] = request_id
+
+    # Health checks are frequent and uninteresting, so they stay out of the log.
+    if request.url.path != "/health":
+        logger.info(
+            f"request_id={request_id} {request.method} {request.url.path} "
+            f"status={status} duration_ms={elapsed:.1f}"
+        )
+
+    return response
+
+
+@app.get("/metrics")
+def read_metrics():
+    """Counters and latency percentiles since the process started."""
+    return metrics.snapshot()
 
 # In-memory conversation states, keyed by "session_id:course_id" and capped so a
 # long-running server cannot grow without bound.
@@ -59,9 +123,9 @@ def _get_conversation(session_id: str, course_id: int) -> ConversationState:
 
 
 class ChatRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     course_id: int
-    session_id: str = "default"
+    session_id: str = Field(default="default", max_length=200)
 
 
 class ChatResponse(BaseModel):
@@ -71,8 +135,8 @@ class ChatResponse(BaseModel):
 
 class IngestTextRequest(BaseModel):
     course_id: int
-    course_name: str
-    syllabus_text: str
+    course_name: str = Field(max_length=500)
+    syllabus_text: str = Field(min_length=1, max_length=MAX_SYLLABUS_CHARS)
 
 
 @app.get("/health")
@@ -97,10 +161,11 @@ def list_courses():
 
 
 @app.post("/ingest/text")
-def ingest_text(request: IngestTextRequest):
+@limiter.limit(INGEST_RATE_LIMIT)
+def ingest_text(request: Request, body: IngestTextRequest):
     try:
         num_chunks = ingest_from_text(
-            request.course_id, request.course_name, request.syllabus_text
+            body.course_id, body.course_name, body.syllabus_text
         )
         return {"status": "success", "chunks_created": num_chunks}
     except Exception:
@@ -109,7 +174,9 @@ def ingest_text(request: IngestTextRequest):
 
 
 @app.post("/ingest/pdf")
+@limiter.limit(INGEST_RATE_LIMIT)
 async def ingest_pdf(
+    request: Request,
     course_id: int = Form(...),
     course_name: str = Form(...),
     file: UploadFile = File(...),
@@ -142,7 +209,8 @@ async def ingest_pdf(
 
 
 @app.post("/ingest/{course_id}")
-def ingest(course_id: int):
+@limiter.limit(INGEST_RATE_LIMIT)
+def ingest(request: Request, course_id: int):
     try:
         num_chunks = ingest_course(course_id)
         if num_chunks == 0:
@@ -212,15 +280,16 @@ def course_deadlines(course_id: int):
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
-    _require_course_data(request.course_id)
+@limiter.limit(CHAT_RATE_LIMIT)
+def chat(request: Request, body: ChatRequest):
+    _require_course_data(body.course_id)
 
-    conversation = _get_conversation(request.session_id, request.course_id)
+    conversation = _get_conversation(body.session_id, body.course_id)
 
     try:
         result = generate_answer(
-            question=request.question,
-            course_id=request.course_id,
+            question=body.question,
+            course_id=body.course_id,
             conversation=conversation,
         )
         return ChatResponse(
@@ -237,21 +306,22 @@ def _sse(payload: dict) -> str:
 
 
 @app.post("/chat/stream")
-def chat_stream(request: ChatRequest):
+@limiter.limit(CHAT_RATE_LIMIT)
+def chat_stream(request: Request, body: ChatRequest):
     """Server-sent events: sources first, then answer tokens, then [DONE].
 
     Retrieval runs before the response starts so a failure there still surfaces as
     a normal HTTP error. Once tokens are flowing the status is already sent, so a
     mid-stream failure is reported as an error event instead.
     """
-    _require_course_data(request.course_id)
+    _require_course_data(body.course_id)
 
-    conversation = _get_conversation(request.session_id, request.course_id)
+    conversation = _get_conversation(body.session_id, body.course_id)
 
     try:
         sources, token_stream = generate_answer_stream(
-            question=request.question,
-            course_id=request.course_id,
+            question=body.question,
+            course_id=body.course_id,
             conversation=conversation,
         )
     except Exception:

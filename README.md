@@ -148,6 +148,7 @@ You can try SyllabusAI without a Canvas account:
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Health check |
+| GET | `/metrics` | Request counts, error rate, latency percentiles |
 | GET | `/courses` | List Canvas courses |
 | POST | `/ingest/{course_id}` | Ingest syllabus from Canvas |
 | POST | `/ingest/text` | Ingest pasted syllabus text |
@@ -271,6 +272,22 @@ number with the most room left, and it is the one Phase 3 is aimed at.
 
 CI enforces floors from `evals/thresholds.json` on every push, so a change that
 quietly degrades retrieval fails the build rather than shipping.
+
+## Running it in front of other people
+
+Defaults are tuned for running this on your own machine. A few things change when
+someone else can reach it.
+
+- `GET /metrics` reports request counts, error rate, and p50, p95, and max latency
+  over the last 500 requests. In process and reset on restart, which is enough to
+  answer why something felt slow without adding a monitoring stack.
+- Every response carries an `X-Request-ID`, and every request is logged with its
+  method, path, status, and duration, so a slow or failed request can be found.
+- `RATE_LIMIT_ENABLED=true` turns on per client limits, 30 chats and 10 ingests a
+  minute by default. Off locally, on wherever the API key belongs to whoever is
+  paying for it.
+- Questions are capped at 2,000 characters and pasted syllabi at 200,000, so one
+  request cannot tie up the process.
 
 ## Choosing a model
 
