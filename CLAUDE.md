@@ -197,6 +197,30 @@ contents. The repair is a reinstall:
 
 CI is unaffected because it installs into a fresh environment on Linux.
 
+### Hosting (Phase 6, deployed 2026-08-04)
+
+Live at <https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/>, on Azure
+Container Apps, resource group `syllabusai`, eastus, 0.5 vCPU and 1 GiB, min replicas
+zero. The Groq key is a Container Apps secret.
+
+- **Azure for Students cannot use ACR Tasks**, so `az containerapp up --source .`
+  fails with `TasksOperationsNotAllowed`. The image is built by
+  `.github/workflows/publish-image.yml` and published to
+  `ghcr.io/samisalah221/syllabus-ai:latest`, which must stay a **public** package or
+  Container Apps cannot pull it.
+- To ship a change: push to main, wait for the image workflow, then
+  `az containerapp update --name syllabusai --resource-group syllabusai --image ghcr.io/samisalah221/syllabus-ai:latest`.
+- The Azure CLI is not on PATH in this shell. Use
+  `& "C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"`, and do not pipe its
+  output through `2>&1 | ConvertFrom-Json` in PowerShell 5.1, because a WARNING line
+  gets merged into the JSON and breaks the parse.
+- **`pip install torch` on Linux installs the CUDA build.** That was 3013 MB of a
+  3376 MB image, for GPU runtime a CPU container never executes. Installing from the
+  PyTorch CPU index first cut the image to 913 MB. Anything that increases image size
+  is paid on every cold start.
+- Demo summaries in `data/demo_summaries/` are baked into the image so a cold start
+  costs no LLM calls. Regenerate them if the eval syllabi change.
+
 ### Verification notes
 
 - Streamlit renders its radios and buttons as hidden inputs behind styled labels.

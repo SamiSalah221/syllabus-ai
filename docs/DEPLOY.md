@@ -36,6 +36,32 @@ changes.
 The package has to be **public** for Container Apps to pull it without
 credentials. It contains only this project's own MIT licensed code.
 
+## Image size, and the trap in it
+
+The image is about 913 MB. It was 3376 MB, with a single 3013 MB layer, until the
+cause turned up: **on Linux, a plain `pip install torch` resolves to the CUDA build**
+and pulls in gigabytes of NVIDIA GPU runtime that a CPU only container never runs.
+Nothing asks for it, it is simply the default.
+
+Size is not free here. The platform pulls the whole image before it can start a
+container, so a scale to zero service pays for it on every cold start, which is the
+one delay a visitor actually notices. Installing torch from the PyTorch CPU index
+first, so the later resolve sees it satisfied, removed 2463 MB.
+
+The test and lint tooling is uninstalled in the same layer, since a running demo has
+no use for pytest, mypy, ruff, or streamlit.
+
+## Cold starts
+
+`--min-replicas 0` means no charge while idle, and a wait while the platform pulls
+the image and starts a container. The demo page says so, so it reads as waking up
+rather than broken.
+
+Keeping a replica always warm is the obvious fix and is not worth it here: 0.5 vCPU
+running continuously is roughly 1.3 million vCPU seconds a month against a free grant
+of 180,000, so it would leave the free tier and start spending the credit. For
+something clicked occasionally, a cold start is the right price for zero cost.
+
 ## The constraint that rules out most free tiers
 
 **It needs about 700 MB of memory.** Measured 554 MB with the embedding model, the
