@@ -162,12 +162,18 @@ a rejection.
 | Asset | Size | Status |
 |---|---|---|
 | Icon | 128x128 | Already in `extension/icons/icon128.png` |
-| Screenshot | 1280x800 or 640x400 | Take on a real Canvas course page |
+| Screenshot, chat | 1280x800 | `docs/store/screenshot-chat-1280x800.png` |
+| Screenshot, course facts | 1280x800 | `docs/store/screenshot-facts-1280x800.png` |
 | Small promo tile | 440x280 | Optional, improves placement |
 
-At least one screenshot is required. The most convincing one is the panel open on a
-real course page with an answer and its sources visible. `python scripts/mock_canvas.py`
-gives a stand in if a real course is not handy, but a real one is better.
+Both screenshots are ready to upload as they are. They were taken against
+`scripts/mock_canvas.py`, which is shaped like Canvas but is not Canvas, so nothing
+in them is a real course or a real person.
+
+Retaking them on a real ASU course would be better, because the page behind the panel
+would be genuine. The flow is: start the extension unpacked, open a course, ask
+"When is the midterm and what is it worth?", expand the sources, then the Course facts
+tab. A 1280x800 window frames it the way these do.
 
 ## Before submitting
 

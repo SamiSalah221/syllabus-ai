@@ -1,9 +1,32 @@
-# Deploying the demo
+# Deploying
 
-The hosted demo is the same code as a local install with `DEMO_MODE=1`. In that mode
-the Canvas endpoints and every ingestion path are closed, the only courses that exist
-are the five syllabi in `data/eval/syllabi/`, and rate limits are on because the API
-key belongs to whoever deployed it.
+The deployment runs **two modes at once**, which the Dockerfile sets and which is
+worth understanding before changing anything.
+
+`DEMO_MODE=1` preloads the five syllabi in `data/eval/syllabi/` and serves the demo
+page at `/`. Those courses are read only: ids from 800000 up cannot be overwritten by
+anyone, whatever headers they send.
+
+`HOSTED_MODE=1` opens ingestion and chat to extension users, each in a namespace
+derived from the anonymous install id their browser generates. It also turns on the
+daily token budget, because the API key belongs to whoever deployed it.
+
+Both are needed. The demo has to keep working for anyone who lands on the URL while
+real students use their own courses on the same server.
+
+Rate limits are on in either mode, for the same reason.
+
+## What the container does and does not keep
+
+Nothing survives a scale to zero, and that is deliberate rather than a limitation to
+work around. Do not add a volume: Chroma persists through SQLite, SQLite over network
+storage is a locking and corruption hazard, and clients rebuild their own courses
+from the copy they hold. `DECISIONS.md` has the full argument.
+
+One consequence to remember when debugging: `preload()` calls `reopen_chroma()` after
+indexing. Without it, Chroma cannot reliably read collections the same process just
+wrote, and roughly a third of cold starts leave one demo course answering with a 500
+for the life of the container.
 
 ## What is deployed now
 
@@ -124,9 +147,26 @@ az containerapp create \
   --cpu 0.5 --memory 1.0Gi \
   --min-replicas 0 --max-replicas 1 \
   --secrets "groq-key=<your Groq key>" \
-  --env-vars DEMO_MODE=1 LLM_PROVIDER=openai_compat RATE_LIMIT_ENABLED=true \
+  --env-vars DEMO_MODE=1 HOSTED_MODE=1 LLM_PROVIDER=openai_compat \
+             RATE_LIMIT_ENABLED=true \
              OPENAI_COMPAT_API_KEY=secretref:groq-key
 ```
+
+The Dockerfile already sets both mode flags, so a plain `containerapp update` picks
+them up. They are repeated here because an app created without them would come up
+read only and the extension would not work against it.
+
+The budget knobs are all environment variables with sensible defaults, so they can be
+tuned on a running app without a rebuild:
+
+```bash
+az containerapp update --name syllabusai --resource-group syllabusai \
+  --set-env-vars GLOBAL_DAILY_TOKEN_BUDGET=90000 INSTALL_DAILY_CHATS=15 \
+                 INSTALL_DAILY_INGESTS=4 MAX_TENANT_COLLECTIONS=300
+```
+
+`GET /metrics` reports what has been spent today, how many installs are active, and
+how many requests were refused, which is what these should be tuned against.
 
 Container Apps only accepts certain CPU and memory pairs. 0.5 vCPU with 1 GiB is the
 smallest that fits the 554 MB footprint, and it stretches the free grant furthest.
