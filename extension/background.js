@@ -16,8 +16,25 @@ async function getInstallId() {
   return installId;
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+// Anything pointing at the user's own machine. Version 1 shipped with localhost
+// as the default and saved it, so an upgrade would otherwise keep asking a server
+// that is not running and report it as being unreachable, forever.
+function isLocalAddress(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url || "");
+}
+
+chrome.runtime.onInstalled.addListener(async (details) => {
   getInstallId();
+
+  if (details.reason !== "update") return;
+
+  const { backendUrl } = await chrome.storage.local.get(["backendUrl"]);
+  if (isLocalAddress(backendUrl)) {
+    // It was the old default rather than a choice: version 1 had no hosted
+    // server to choose instead. Anyone genuinely running their own can set it
+    // again in the popup, where it is now clearly an advanced option.
+    await chrome.storage.local.remove("backendUrl");
+  }
 });
 
 async function getSettings() {
@@ -53,6 +70,32 @@ function readError(status, payload) {
 
 const OFFLINE_MESSAGE =
   "SyllabusAI cannot be reached right now. Check your connection and try again.";
+
+// The hosted server sleeps when nobody is using it and takes half a minute or so
+// to come back. That is longer than a service worker is allowed to sit waiting on
+// one request, so a single long fetch gets killed and looks like the server being
+// down. Several shorter attempts survive it, and the first one is usually what
+// wakes the server anyway.
+const WAKE_ATTEMPTS = 5;
+const ATTEMPT_TIMEOUT_MS = 20000;
+const BETWEEN_ATTEMPTS_MS = 3000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function wakeBackend(backendUrl) {
+  for (let attempt = 0; attempt < WAKE_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(`${backendUrl}/health`, {
+        signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
+      });
+      if (response.ok) return true;
+    } catch (err) {
+      // A timeout here is the expected shape of "still waking up".
+    }
+    await sleep(BETWEEN_ATTEMPTS_MS);
+  }
+  return false;
+}
 
 async function apiRequest(endpoint, method, body, canvasHost) {
   const { backendUrl } = await getSettings();
@@ -303,6 +346,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "HEALTH_CHECK") {
     apiRequest("/health", "GET").then(sendResponse);
+    return true;
+  }
+
+  if (message.type === "WAKE") {
+    // Called before the first real request so the wait happens under a message
+    // that explains it, rather than looking like a failure.
+    getSettings()
+      .then(({ backendUrl }) => wakeBackend(backendUrl))
+      .then((awake) =>
+        sendResponse(
+          awake ? { success: true } : { success: false, code: "offline", error: OFFLINE_MESSAGE }
+        )
+      );
     return true;
   }
 

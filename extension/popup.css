@@ -121,6 +121,31 @@ h1 {
   background: #025e93;
 }
 
+/* An upgrade still pointing at a server that is not running. */
+.stale-section {
+  background: #fdf3d8;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.stale-section .help-note { margin: 0 0 8px; color: #7a5c12; }
+
+#stale-fix {
+  width: 100%;
+  background: #0374b5;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+#stale-fix:hover { background: #025e93; }
+
 /* Offering to switch on a Canvas the manifest does not already cover. */
 .site-section {
   background: #eef6fb;

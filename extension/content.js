@@ -705,8 +705,25 @@
     }
   }
 
+  async function apiWake() {
+    return sendToBackground({ type: "WAKE" });
+  }
+
   async function ingestCurrentCourse() {
     isIngesting = true;
+
+    // The server sleeps when nobody is using it. Waking it takes about half a
+    // minute, which is fine if the panel says that is what is happening.
+    setStatus("loading", "Waking SyllabusAI up, this takes a moment the first time...");
+
+    const awake = await apiWake();
+    if (!awake.success) {
+      setStatus("error", awake.error || "Could not reach SyllabusAI.");
+      showRetry();
+      isIngesting = false;
+      return;
+    }
+
     setStatus("loading", "Reading your syllabus...");
 
     let syllabusText;

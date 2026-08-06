@@ -10,11 +10,38 @@ document.addEventListener("DOMContentLoaded", () => {
   const statusDot = document.getElementById("status-dot");
   const statusText = document.getElementById("status-text");
 
+  const isLocal = (url) =>
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url || "");
+
   chrome.storage.local.get(["backendUrl", "llmKey"], (result) => {
     urlInput.value = result.backendUrl || DEFAULT_BACKEND_URL;
     keyInput.value = result.llmKey || "";
+
+    // Carried over from a version that ran against your own machine. Nothing is
+    // listening there now, so every request fails and reads as being offline.
+    if (isLocal(result.backendUrl)) {
+      showStaleServerNotice(result.backendUrl);
+    }
+
     checkHealth(urlInput.value);
   });
+
+  function showStaleServerNotice(current) {
+    const notice = document.getElementById("stale-notice");
+    const text = document.getElementById("stale-text");
+    const fix = document.getElementById("stale-fix");
+
+    text.textContent = `SyllabusAI is still pointed at ${current}, from an older version that needed a server on your own computer. That is why it cannot be reached.`;
+    notice.hidden = false;
+
+    fix.addEventListener("click", () => {
+      chrome.storage.local.set({ backendUrl: DEFAULT_BACKEND_URL }, () => {
+        urlInput.value = DEFAULT_BACKEND_URL;
+        notice.hidden = true;
+        checkHealth(DEFAULT_BACKEND_URL);
+      });
+    });
+  }
 
   saveBtn.addEventListener("click", () => {
     const url = urlInput.value.trim().replace(/\/+$/, "");

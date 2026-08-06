@@ -157,6 +157,30 @@ would mean a later rebuild silently replaced a real syllabus with the sentence
 "See the attached file". Caught in live testing, where the cache held 39
 characters instead of 2,181.
 
+### Two ways the extension says the server is down when it is not (2026-08-05)
+
+Both hit on the first real use after deploying, and both reported the same
+"SyllabusAI cannot be reached right now".
+
+**A saved backend URL outlives the version that chose it.** Settings read
+`stored.backendUrl || DEFAULT_BACKEND_URL`, and version 1 shipped with
+`http://localhost:8000` as the default and saved it. So an upgrade kept asking a
+server that is not running, forever, and no amount of fixing the default helped.
+`onInstalled` with reason `update` now clears a stored URL that points at
+localhost, and the popup offers a one click fix when it sees one. The general
+lesson: a stored preference and a default are different things, and writing the
+default into storage erases the difference.
+
+**A cold start outlives the service worker.** Scale to zero means the first
+request waits for a container. Measured on the live deployment: 37.6 seconds. An
+extension service worker is torn down after about 30 seconds, taking the pending
+fetch with it, so one long request cannot work by construction. The fix is
+several shorter attempts (5 attempts, 20 second timeout, 3 seconds apart, so
+about 115 seconds of patience) behind a `WAKE` message the panel sends before its
+first real request, under a status line that says it is waking up. Verified
+against a server rigged to become ready after exactly 37 seconds: attempts one and
+two time out, attempt three succeeds at 46 seconds.
+
 ### The extension tabs were never actually visible (2026-08-05)
 
 `.syllabusai-hidden` existed only as `#syllabusai-panel.syllabusai-hidden`, the
