@@ -147,18 +147,89 @@ wrong year.
 If a target needs 112 percent on the final, the calculator says 112. Clamping to 100
 would tell a comforting lie at exactly the moment the honest number matters.
 
+## Serving many students at once
+
+The project began as something one person ran on one machine. Making it a thing
+students install changed four decisions, and these are the ones worth defending.
+
+### Separating users without accounts
+
+The extension generates a random UUID once and sends it with the Canvas hostname.
+The server hashes the pair into sixteen hex characters and namespaces the vector
+collection and the stored summary by it.
+
+An account would have been the conventional answer and it is the wrong one here.
+Signing up is the single biggest thing standing between a student and a tool they
+tried once, and an account would mean holding an email address, a password hash,
+and a legal relationship, in exchange for the ability to separate one person's
+syllabus from another's. A random number does that and nothing else.
+
+The hostname is in the hash because course ids repeat across schools: course 12345
+at one university has nothing to do with course 12345 at another.
+
+Being honest about the limit: an install id is self issued, so it is not a security
+boundary. Someone who wants a thousand of them can have them. It separates honest
+users from each other, and the daily budget is what caps the damage from the rest.
+
+### The server keeps nothing it cannot lose
+
+The container scales to zero, so its disk goes away regularly. The obvious fix is a
+mounted volume, and it was rejected: Chroma persists through SQLite, SQLite over SMB
+is a documented locking and corruption hazard, and network storage on half a core is
+slow. It also adds a paid resource to a project whose entire pitch is that it is free.
+
+So the browser holds the syllabus and the server is a calculator. A missing course
+returns a code the client understands, and the extension re-uploads from its own copy
+without telling anyone. Because ingestion also accepts the summary it was given
+earlier, rebuilding a course costs no model call at all: embedding runs on local CPU.
+
+Two things fall out of this that were not the goal but are worth having. Evicting an
+old collection is safe, since clients rebuild transparently. And the privacy policy
+gets to say something short and true: your syllabus lives in your browser.
+
+### A daily budget, and saying what it really buys
+
+One free tier key allows 100,000 tokens a day for everyone put together. A chat turn
+costs roughly 1,700 estimated tokens, so the honest capacity is forty to fifty
+questions a day. That is tens of students, not thousands, and it is written that way
+in the README and the store listing rather than discovered by a user at noon.
+
+Per install counts stop one browser taking the day; a global ceiling stops the sum
+crossing the line the provider enforces. Two details that matter more than they look:
+the install cap is checked first, so a heavy user is told they personally ran out
+rather than that the site is busy; and running out never blocks ingestion, because
+embedding is free, so the syllabus still indexes and only the dates wait for tomorrow.
+
+Counters are in memory and reset on restart. That is a real weakness and an acceptable
+one: this app scales to zero, so a restart means nobody has asked anything recently,
+which is when an undercount costs least. The alternative is a database, which is the
+one thing the stateless design is avoiding.
+
+### Dates come from Canvas, not from the model
+
+Canvas holds a real timestamp for every assignment. The model reads sentences and
+guesses. So scraped dates win and extraction fills what Canvas does not know about:
+exams described only in prose, holidays, the withdrawal deadline. Anything that is not
+an unambiguous ISO date is dropped rather than interpreted, on the same principle the
+calendar already followed: a date in the wrong year is worse than a missing one.
+
 ## What production would need
 
 Named here so it is clear these are known, not overlooked.
 
-- **Authentication and per user isolation.** Course ids are a flat namespace with no
-  notion of who owns what. Fine for one person on one machine, not for a service.
-- **Postgres with pgvector**, once there are users to isolate or an index too big for
-  one machine.
+- **A real identity boundary.** The install id separates users but does not
+  authenticate them, which is the right trade for a free tool and the wrong one for
+  anything holding data that matters.
+- **Postgres with pgvector**, once an index is too big for one machine, or once the
+  stateless trick stops being enough because clients cannot hold their own data.
 - **Prometheus instead of `/metrics`.** The current endpoint is in process and resets
   on restart. The shape maps onto Prometheus when it is worth exporting.
 - **A persistent conversation store.** History is an in memory dict capped at 200
-  entries and lost on restart.
+  entries and lost on restart. The same is true of the daily budget counters.
+- **Extraction quality measured on real syllabi.** `evals/extraction_eval.py` exists
+  and is tested; the labelled corpus does not. Until it does, the improvement to
+  segment selection is demonstrated on one padded document rather than measured on a
+  set, and the README says so.
 - **Query condensing for follow up questions.** Retrieval currently uses the raw
   question, so "and what about the final?" retrieves poorly. It needs multi turn
   cases in the golden set first, because adding it unmeasured is exactly the habit

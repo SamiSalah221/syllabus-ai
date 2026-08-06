@@ -1,7 +1,7 @@
 # SyllabusAI
 
 [![CI](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
-[![coverage](https://img.shields.io/badge/coverage-86%25-brightgreen)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](https://github.com/SamiSalah221/syllabus-ai/actions/workflows/ci.yml)
 [![pooled hit@1](https://img.shields.io/badge/pooled%20hit%401-0.862-blue)](#evaluation)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![live demo](https://img.shields.io/badge/demo-live-success)](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)
@@ -51,8 +51,9 @@ flowchart TB
         src[Canvas page, PDF, or pasted text]
         chunk[Chunker]
         embed[MiniLM embeddings]
-        store[(ChromaDB<br/>cosine)]
-        extract[Structured extraction<br/>dates, grading, policies]
+        store[(ChromaDB<br/>cosine, namespaced per install)]
+        extract[Structured extraction<br/>grading, policies]
+        dates[Canvas due dates<br/>merged over extracted ones]
     end
 
     subgraph answer [Answering, once per question]
@@ -63,17 +64,23 @@ flowchart TB
 
     clients --> api
     api --> src --> chunk --> embed --> store
-    src --> extract
+    src --> extract --> dates
     api --> dense
     store --> dense --> rerank --> gen
     gen -->|tokens over SSE| clients
     rerank -->|cited passages| clients
-    extract -->|calendar file| clients
+    dates -->|key dates, calendar file| clients
 ```
 
 Retrieval is two stages on purpose: dense search casts a wide net, then a cross
 encoder reorders what it found. That second stage is what took pooled hit@1 from
 0.631 to 0.862, and the [Evaluation](#evaluation) section has the rest of the table.
+
+The hosted deployment holds nothing it cannot lose. It sleeps when nobody is using
+it and its index goes with it, so the extension keeps the syllabus and sends it
+again when the server says it has never heard of the course. Rebuilding costs no
+model call, because the client hands back the facts that were extracted the first
+time. [DECISIONS.md](DECISIONS.md) explains why that beat mounting a disk.
 
 ## Tech Stack
 
@@ -218,6 +225,18 @@ docker-compose up --build
 | POST | `/chat` | Ask a question, get the whole answer at once |
 | POST | `/chat/stream` | Ask a question, get sources then answer tokens over SSE |
 
+Two headers matter on a hosted deployment and are ignored anywhere else.
+`X-Install-Id` is a UUID the extension generates once, and `X-Canvas-Host` is the
+Canvas hostname; together they decide which namespace a request reads and writes.
+Without them a caller can still read the bundled demo courses, which is how the
+demo page works. `X-LLM-Key` is optional and runs the request on the caller's own
+provider quota.
+
+Two responses are worth knowing about. A missing course returns
+`404 {"code": "no_course_data"}`, which tells a client to re-ingest rather than to
+show an error. A quota refusal returns `429 {"code": ..., "retry_at": ...}` so a
+client can say when it clears.
+
 ## Beyond questions and answers
 
 Some things about a syllabus are more useful as structured data than as answers to
@@ -333,23 +352,30 @@ number with the most room left, and it is the one Phase 3 is aimed at.
 CI enforces floors from `evals/thresholds.json` on every push, so a change that
 quietly degrades retrieval fails the build rather than shipping.
 
-## Try it without installing anything
+## The two modes a deployment can run
 
-`DEMO_MODE=1` runs the same code as a read only deployment: Canvas and ingestion are
-closed, and the only courses are the five syllabi that ship with the project, which
-are the same ones the retrieval numbers below were measured on.
+`DEMO_MODE=1` preloads the five syllabi that ship with the project and serves the
+demo page at `/`. They are the same syllabi the retrieval numbers below were
+measured on, and they cannot be overwritten by anyone.
 
-It is deployed at
-<https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/>, and runs the
-same way locally:
+`HOSTED_MODE=1` lets extension users index their own courses, each in their own
+namespace, with a daily budget on top.
+
+The deployment at
+<https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/> runs **both**:
+the demo has to keep working for anyone who lands on the URL while real students
+use their own courses. Locally that is:
 
 ```bash
-DEMO_MODE=1 LLM_PROVIDER=openai_compat uvicorn src.api:app --port 8000
+DEMO_MODE=1 HOSTED_MODE=1 LLM_PROVIDER=openai_compat uvicorn src.api:app --port 8000
 # then open http://localhost:8000
 ```
 
-`docs/DEPLOY.md` covers putting it on a free Hugging Face Space, including what to do
-about cold starts and the cost of reranking on a single CPU.
+Setting neither, which is the default, gives the original single user behaviour:
+one namespace, no quotas, no demo page.
+
+`docs/DEPLOY.md` covers hosting it, including which free tiers have enough memory,
+what to do about cold starts, and the cost of reranking on a single CPU.
 
 ## Running it in front of other people
 
@@ -434,8 +460,11 @@ pytest tests/ -v
 syllabus-ai/
 ├── src/
 │   ├── api.py              FastAPI endpoints, timing, rate limits
+│   ├── tenancy.py          Whose syllabus is whose, without accounts
+│   ├── budget.py           Daily token ceiling and per install quotas
 │   ├── canvas_client.py    Canvas API integration
 │   ├── ingestion.py        Chunking and indexing
+│   ├── merge.py            Canvas due dates over model guesses
 │   ├── store.py            Chroma collections and the embedding model
 │   ├── retrieval.py        Dense search, then reranking
 │   ├── ranking.py          Cross encoder
@@ -446,15 +475,15 @@ syllabus-ai/
 │   ├── grades.py           What you need on what is left
 │   ├── pdf.py              PDF text extraction with limits
 │   ├── observability.py    Counters and latency percentiles
-│   ├── demo.py             Read only public deployment
+│   ├── demo.py             The bundled syllabi a visitor can try
 │   └── config.py           Settings, all overridable by environment
 ├── evals/                  Golden set runner, metrics, LLM judge, thresholds
 ├── data/eval/              Five syllabi and 71 golden questions
 ├── extension/              Manifest V3 Chrome extension
 ├── ui/app.py               Streamlit interface
 ├── static/index.html       Demo page, no build step
-├── scripts/                Extension packaging
-├── tests/                  139 tests
+├── scripts/                Extension packaging, and a fake Canvas to test against
+├── tests/                  226 tests
 ├── docs/                   Deployment, store listing, privacy policy
 ├── DECISIONS.md            Why it is built this way, including what was removed
 └── CLAUDE.md               Notes for whoever works on this next
