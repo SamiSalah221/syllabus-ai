@@ -164,11 +164,42 @@ def ingest_from_text(
     chunks = chunk_syllabus_text(course_id, course_name, syllabus_text, assignments)
     count = _replace_course_chunks(course_id, chunks, tenant)
 
-    if summary is not None:
+    stored = summary
+    if stored is None and summarize:
+        stored = _summarize(course_id, course_name, syllabus_text, tenant)
+
+    if stored is not None:
+        _apply_scraped_dates(stored, assignments, tenant)
+    elif summary is not None:
         from src.extraction import save_summary
 
         save_summary(summary, tenant)
-    elif summarize:
-        _summarize(course_id, course_name, syllabus_text, tenant)
 
     return count
+
+
+def _apply_scraped_dates(
+    summary: "CourseSummary", assignments: list[dict] | None, tenant: str
+) -> None:
+    """Fold Canvas's own due dates into the stored facts, and persist.
+
+    Canvas holds a real timestamp for every assignment. A date read off that
+    record is exact, while a date the model found in a sentence is a reading. So
+    the scraped ones win and extraction fills what Canvas does not know about:
+    exams described only in prose, holidays, withdrawal deadlines.
+    """
+    from src.extraction import KeyDate, save_summary
+    from src.merge import dates_from_assignments, merge_key_dates
+
+    scraped = dates_from_assignments(assignments or [])
+
+    if scraped:
+        extracted = [d.model_dump() for d in summary.key_dates]
+        merged = merge_key_dates(scraped, extracted)
+        summary.key_dates = [KeyDate(**d) for d in merged]
+        logger.info(
+            f"Course {summary.course_id}: {len(scraped)} dates from Canvas, "
+            f"{len(summary.key_dates)} after merging with extraction"
+        )
+
+    save_summary(summary, tenant)

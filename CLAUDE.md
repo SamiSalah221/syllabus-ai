@@ -75,6 +75,37 @@ one another test module imported, and `pytest.raises` silently stops matching. T
 symptom is tests that pass alone and fail in the suite. `tests/test_hosted.py`
 monkeypatches module attributes instead.
 
+### Where dates come from now (2026-08-05)
+
+Two sources, and they disagree. Canvas holds a real timestamp on every
+assignment; the model reads sentences and guesses. So `src/merge.py` lets the
+scraped dates win and extraction fill the gaps: exams described only in prose,
+holidays, the withdrawal deadline. Grading weights and policies stay entirely
+with extraction, because Canvas has no idea about those.
+
+`parse_due` deliberately refuses anything that is not an unambiguous ISO date.
+The assignments API returns those; the syllabus page returns strings like
+"Mar 11 by 11:59pm", which are dropped rather than interpreted. A calendar entry
+in the wrong year is worse than a missing one, the same rule `KeyDate` already
+followed.
+
+Canvas prefixes `/api/v1` JSON with `while(1);` so a stolen response cannot be
+read by overriding the array constructor. Strip it before parsing. The mock
+server sends it too, so that path is actually exercised.
+
+### A syllabus page that is one link to a PDF (2026-08-05)
+
+Common enough to matter. Under 200 characters of body text plus a link to
+`/files/<id>` or a `.pdf` means the real syllabus is a file, which the page
+downloads with the student's own session and hands to the worker as base64
+(messages to a service worker are JSON, so bytes cannot travel as bytes).
+
+`/ingest/pdf` now returns the extracted `text`. That is not a nicety: the client
+has to cache what came out of the file, because caching the page text instead
+would mean a later rebuild silently replaced a real syllabus with the sentence
+"See the attached file". Caught in live testing, where the cache held 39
+characters instead of 2,181.
+
 ### The extension tabs were never actually visible (2026-08-05)
 
 `.syllabusai-hidden` existed only as `#syllabusai-panel.syllabusai-hidden`, the

@@ -184,6 +184,47 @@ async function streamChat(port, message) {
   }
 }
 
+// Plenty of courses have a syllabus page that is one link to a PDF. The page
+// downloads the file with the student's own session and hands the bytes over as
+// text, since messages to a worker are JSON.
+async function ingestPdf(message) {
+  const { backendUrl } = await getSettings();
+
+  try {
+    const binary = atob(message.pdfBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+
+    const form = new FormData();
+    form.append("course_id", String(parseInt(message.courseId, 10)));
+    form.append("course_name", message.courseName);
+    form.append(
+      "file",
+      new Blob([bytes], { type: "application/pdf" }),
+      "syllabus.pdf"
+    );
+
+    const headers = await buildHeaders(message.canvasHost);
+    // FormData sets its own content type with the multipart boundary.
+    delete headers["Content-Type"];
+
+    const response = await fetch(`${backendUrl}/ingest/pdf`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      return { success: false, ...readError(response.status, payload) };
+    }
+
+    return { success: true, data: await response.json() };
+  } catch (err) {
+    return { success: false, code: "offline", error: OFFLINE_MESSAGE };
+  }
+}
+
 // The calendar has to be fetched rather than linked. A plain download link
 // carries no headers, so the server would look in the shared namespace and find
 // nothing. The file comes back as text and the page turns it into a download.
@@ -237,6 +278,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     apiRequest("/ingest/text", "POST", ingestBody(message), message.canvasHost).then(
       sendResponse
     );
+    return true;
+  }
+
+  if (message.type === "INGEST_PDF") {
+    ingestPdf(message).then(sendResponse);
     return true;
   }
 

@@ -39,6 +39,75 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // Every school picks its own Canvas address. The common ones are in the
+  // manifest, but a self hosted instance can be at anything, so the rest are
+  // turned on one at a time by the person who is actually on that site.
+  setUpSiteEnabling();
+
+  async function setUpSiteEnabling() {
+    const section = document.getElementById("site-section");
+    const note = document.getElementById("site-note");
+    const button = document.getElementById("enable-site-btn");
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url || !tab.url.startsWith("https://")) return;
+
+    const origin = new URL(tab.url).origin;
+    const host = new URL(tab.url).hostname;
+
+    // Already covered by the manifest, so there is nothing to ask for.
+    if (host.endsWith(".instructure.com") || host === "canvas.asu.edu") return;
+
+    const pattern = `${origin}/*`;
+    const granted = await chrome.permissions.contains({ origins: [pattern] });
+
+    if (granted) {
+      note.textContent = `SyllabusAI is on for ${host}. Open a course page and refresh.`;
+      button.hidden = true;
+      section.hidden = false;
+      return;
+    }
+
+    note.textContent = `Is ${host} your school's Canvas? Turn it on and SyllabusAI will work there too.`;
+    button.hidden = false;
+    section.hidden = false;
+
+    button.addEventListener("click", async () => {
+      // Has to happen in the click itself: Chrome refuses a permission request
+      // that is not tied to something the user just did.
+      const ok = await chrome.permissions.request({ origins: [pattern] });
+      if (!ok) {
+        note.textContent = "Left off. You can turn it on any time.";
+        return;
+      }
+
+      await registerSite(origin, pattern);
+      note.textContent = `On for ${host}. Refresh the course page to see it.`;
+      button.hidden = true;
+    });
+  }
+
+  async function registerSite(origin, pattern) {
+    const id = `site-${origin}`;
+    try {
+      const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+      if (existing.length > 0) return;
+    } catch (err) {
+      // Nothing registered under that id yet, which is the normal case.
+    }
+
+    await chrome.scripting.registerContentScripts([
+      {
+        id,
+        matches: [`${origin}/courses/*`],
+        js: ["content.js"],
+        css: ["content.css"],
+        runAt: "document_idle",
+        persistAcrossSessions: true,
+      },
+    ]);
+  }
+
   async function checkHealth(backendUrl) {
     statusDot.className = "status-dot";
     statusText.textContent = "Checking...";

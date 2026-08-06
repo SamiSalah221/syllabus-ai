@@ -377,6 +377,9 @@ async def ingest_pdf(
         "status": "success",
         "chunks_created": num_chunks,
         "characters_extracted": len(text),
+        # Returned so a client can cache what came out of the file and rebuild
+        # later without downloading and uploading the whole PDF again.
+        "text": text,
         "summary": load_summary(course_id, tenant),
     }
 

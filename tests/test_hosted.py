@@ -362,6 +362,41 @@ def test_metrics_reports_the_budget_and_how_many_installs_are_live(hosted):
     assert snapshot["tenants"]["live_collections"] == 2
 
 
+def test_canvas_due_dates_replace_the_ones_the_model_guessed(hosted):
+    """The model read a sentence. Canvas has the actual timestamp."""
+    from src.extraction import CourseSummary, KeyDate
+
+    guessed = CourseSummary(
+        course_id=666,
+        course_name="A Course",
+        key_dates=[
+            # Wrong date for something Canvas knows about, plus a holiday it does not.
+            KeyDate(title="Project 2", date="2026-04-01", kind="assignment"),
+            KeyDate(title="Spring Break", date="2026-03-08", kind="holiday"),
+        ],
+    )
+
+    with patch("src.extraction.extract_summary", return_value=guessed):
+        response = ingest(
+            hosted,
+            INSTALL_A,
+            666,
+            SYLLABUS_A,
+            assignments=[
+                {
+                    "name": "Project 2",
+                    "due_at": "2026-04-15T23:59:00Z",
+                    "points_possible": 100,
+                }
+            ],
+        )
+
+    dates = {d["title"]: d["date"] for d in response.json()["summary"]["key_dates"]}
+
+    assert dates["Project 2"] == "2026-04-15"
+    assert dates["Spring Break"] == "2026-03-08"
+
+
 def test_scraped_assignments_are_indexed_alongside_the_syllabus(hosted):
     with patch("src.ingestion._summarize", return_value=None):
         response = ingest(

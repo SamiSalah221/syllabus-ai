@@ -4,6 +4,21 @@
   // Prevent double injection
   if (document.getElementById("syllabusai-root")) return;
 
+  // On a site the student enabled by hand, the URL shape alone is not evidence:
+  // plenty of sites have a /courses/123 page and none of them are Canvas. Look
+  // for something Canvas actually puts on the page before injecting anything.
+  function looksLikeCanvas() {
+    return !!(
+      document.getElementById("application") ||
+      document.getElementById("course_syllabus") ||
+      document.querySelector('meta[name="csrf-param"]') ||
+      document.querySelector('link[href*="instructure"]') ||
+      document.body.className.includes("context-course")
+    );
+  }
+
+  if (!looksLikeCanvas()) return;
+
   // --- Utility functions ---
 
   function getCourseIdFromUrl() {
@@ -43,22 +58,100 @@
       syllabusText = syllabusEl.innerText || syllabusEl.textContent || "";
     }
 
-    // Also grab assignment list from the page
-    const assignmentRows = doc.querySelectorAll(
-      ".syllabus_assignment .detail_list td.name"
-    );
-    const assignments = [];
-    assignmentRows.forEach((row) => {
-      const text = row.textContent.trim();
-      if (text) assignments.push(text);
-    });
+    return { text: syllabusText.trim(), doc };
+  }
 
-    if (assignments.length > 0) {
-      syllabusText +=
-        "\n\nAssignments and Events:\n" + assignments.join("\n");
+  // Canvas prefixes its JSON with a loop that never ends, so a stolen response
+  // cannot be read by assigning to an array constructor. It has to come off
+  // before parsing.
+  const JSON_PREFIX = "while(1);";
+
+  async function canvasJson(path) {
+    const resp = await fetch(path, {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    if (!resp.ok) throw new Error(`${path} returned ${resp.status}`);
+
+    let body = await resp.text();
+    if (body.startsWith(JSON_PREFIX)) body = body.slice(JSON_PREFIX.length);
+    return JSON.parse(body);
+  }
+
+  // Due dates the way Canvas actually holds them, rather than the way a model
+  // guesses them out of prose. Anything read straight off the assignment record
+  // is exact, which is why these are preferred over extraction later.
+  async function fetchAssignments(courseId, doc) {
+    try {
+      const raw = await canvasJson(
+        `/api/v1/courses/${courseId}/assignments?per_page=100`
+      );
+      if (Array.isArray(raw) && raw.length > 0) {
+        return raw
+          .filter((a) => a && a.name)
+          .map((a) => ({
+            name: a.name,
+            due_at: a.due_at || null,
+            points_possible: a.points_possible ?? null,
+          }));
+      }
+    } catch (err) {
+      // Some instances disable the API for browser sessions, or the course has
+      // none. The syllabus page carries the same table, so fall back to it.
     }
 
-    return syllabusText.trim();
+    return scrapeAssignments(doc);
+  }
+
+  function scrapeAssignments(doc) {
+    const rows = doc.querySelectorAll(".syllabus_assignment");
+    const assignments = [];
+
+    rows.forEach((row) => {
+      const name = row.querySelector("td.name");
+      if (!name || !name.textContent.trim()) return;
+
+      const dueCell = row.querySelector("td.dates, td.due, .due_date");
+      assignments.push({
+        name: name.textContent.trim(),
+        due_at: dueCell ? dueCell.textContent.trim() || null : null,
+        points_possible: null,
+      });
+    });
+
+    return assignments;
+  }
+
+  // A syllabus page that is nearly empty but links a file almost always means
+  // the real syllabus is a PDF the instructor uploaded. Common enough that not
+  // handling it would leave a lot of courses unusable.
+  const THIN_SYLLABUS_CHARS = 200;
+
+  function findSyllabusPdfLink(doc) {
+    const links = [...doc.querySelectorAll("a[href]")];
+    const candidate = links.find((a) => {
+      const href = a.getAttribute("href") || "";
+      const label = (a.textContent || "").toLowerCase();
+      const looksLikeFile = /\/files\/\d+/.test(href) || /\.pdf(\?|$)/i.test(href);
+      return looksLikeFile && (/\.pdf/i.test(href) || label.includes("syllabus"));
+    });
+
+    return candidate ? new URL(candidate.getAttribute("href"), location.origin).href : null;
+  }
+
+  async function fetchPdfAsBase64(url) {
+    const resp = await fetch(url, { credentials: "same-origin" });
+    if (!resp.ok) throw new Error(`file returned ${resp.status}`);
+
+    const buffer = await resp.arrayBuffer();
+    // Messages to the service worker are serialised as JSON, so the bytes have
+    // to travel as text. Chunked to avoid blowing the argument limit on apply.
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return btoa(binary);
   }
 
   // --- Service worker communication ---
@@ -150,6 +243,17 @@
       syllabusText,
       assignments,
       summary,
+      canvasHost: window.location.hostname,
+    });
+  }
+
+  async function apiIngestPdf(courseId, courseName, pdfBase64, assignments) {
+    return sendToBackground({
+      type: "INGEST_PDF",
+      courseId: parseInt(courseId),
+      courseName,
+      pdfBase64,
+      assignments,
       canvasHost: window.location.hostname,
     });
   }
@@ -606,8 +710,21 @@
     setStatus("loading", "Reading your syllabus...");
 
     let syllabusText;
+    let assignments = [];
+    let pdf = null;
+
     try {
-      syllabusText = await fetchSyllabus(courseId);
+      const page = await fetchSyllabus(courseId);
+      syllabusText = page.text;
+      assignments = await fetchAssignments(courseId, page.doc);
+
+      if (syllabusText.length < THIN_SYLLABUS_CHARS) {
+        const pdfUrl = findSyllabusPdfLink(page.doc);
+        if (pdfUrl) {
+          setStatus("loading", "Reading the syllabus file...");
+          pdf = await fetchPdfAsBase64(pdfUrl);
+        }
+      }
     } catch (err) {
       setStatus("error", "Could not read the syllabus from this page.");
       showRetry();
@@ -615,7 +732,7 @@
       return;
     }
 
-    if (!syllabusText) {
+    if (!syllabusText && !pdf) {
       setStatus(
         "error",
         "This course has no syllabus page yet. Ask your professor, or try again once it is posted."
@@ -627,20 +744,27 @@
 
     setStatus("loading", "Making sense of it...");
 
-    const result = await apiIngest(
-      courseId,
-      courseName,
-      syllabusText,
-      cached.assignments,
-      // Facts from an earlier visit, so rebuilding a forgotten course is free.
-      cached.summary
-    );
+    const result = pdf
+      ? await apiIngestPdf(courseId, courseName, pdf, assignments)
+      : await apiIngest(
+          courseId,
+          courseName,
+          syllabusText,
+          assignments,
+          // Facts from an earlier visit, so rebuilding a forgotten course is free.
+          cached.summary
+        );
 
     if (result.success) {
       isIngested = true;
       saveCache({
-        syllabusText,
+        // For a PDF course this has to be the text the server pulled out of the
+        // file, never the page text: the page is a sentence and a link, and
+        // caching that would quietly replace the syllabus with nothing the next
+        // time the server asked for a rebuild.
+        syllabusText: pdf ? result.data.text || "" : syllabusText,
         courseName,
+        assignments,
         summary: result.data.summary || cached.summary || null,
       });
       factsLoaded = false;

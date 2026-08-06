@@ -121,6 +121,34 @@ h1 {
   background: #025e93;
 }
 
+/* Offering to switch on a Canvas the manifest does not already cover. */
+.site-section {
+  background: #eef6fb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.site-section .help-note {
+  margin: 0 0 8px;
+  color: #2d3b45;
+}
+
+#enable-site-btn {
+  width: 100%;
+  background: #0374b5;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+#enable-site-btn:hover { background: #025e93; }
+
 .help-section {
   border-top: 1px solid #eee;
   padding-top: 12px;

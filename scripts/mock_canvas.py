@@ -13,6 +13,7 @@ testing. scripts/package_extension.py refuses to build if that is left in.
 """
 
 import html
+import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -20,6 +21,24 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).parent.parent
 SYLLABI_DIR = REPO_ROOT / "data" / "eval" / "syllabi"
 PORT = 8100
+
+# Canvas prefixes its JSON with an infinite loop so a stolen response cannot be
+# read by overriding the array constructor. The extension strips it, so the mock
+# has to send it or that code path is never exercised.
+JSON_PREFIX = "while(1);"
+
+# Assignments the fake API returns, with real timestamps. These deliberately
+# disagree with the dates written in the syllabus prose, which is the whole
+# point: the scraped ones should win.
+ASSIGNMENTS = [
+    {"name": "Programming Assignment 3", "due_at": "2026-03-06T06:59:00Z", "points_possible": 100},
+    {"name": "Programming Assignment 4", "due_at": "2026-04-03T06:59:00Z", "points_possible": 100},
+    {"name": "Final Project", "due_at": "2026-04-28T06:59:00Z", "points_possible": 150},
+]
+
+# A course whose syllabus page is almost empty and links a PDF instead, which is
+# how a lot of real courses are set up.
+PDF_COURSE = "999"
 
 # Course id to the syllabus it serves. Ids are arbitrary, they only have to be
 # numeric so the content script's URL pattern matches.
@@ -68,18 +87,101 @@ PAGE = """<!DOCTYPE html>
 </html>"""
 
 
+PDF_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>{title}</title></head>
+<body>
+<div id="application">
+  <div id="breadcrumbs">
+    <span class="ellipsible">Courses</span> &gt;
+    <span class="ellipsible">{title}</span>
+  </div>
+  <h1>Course Syllabus</h1>
+  <div id="course_syllabus" class="syllabus_content">
+    <p>See the attached file.</p>
+    <a href="/courses/{course}/files/4242/download">Syllabus.pdf</a>
+  </div>
+</div>
+</body>
+</html>"""
+
+
+def build_pdf(text: str) -> bytes:
+    """The smallest PDF that pypdf will read text out of.
+
+    Written by hand rather than pulled from a library so the mock server has no
+    dependencies the rest of the project does not already have.
+    """
+    lines = [ln for ln in text.splitlines() if ln.strip()][:40]
+    content = "BT /F1 10 Tf 40 750 Td 12 TL\n"
+    for line in lines:
+        escaped = line.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+        content += f"({escaped[:95]}) Tj T*\n"
+    content += "ET"
+
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{index} 0 obj\n{body}\nendobj\n".encode("latin-1")
+
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_at}\n%%EOF\n"
+    ).encode()
+
+    return bytes(out)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 (name fixed by the stdlib)
-        path = self.path.rstrip("/")
+        path = self.path.split("?")[0].rstrip("/")
         parts = [p for p in path.split("/") if p]
 
         if not parts:
             return self._send(self._index())
 
-        if parts[0] != "courses" or len(parts) < 2 or parts[1] not in COURSES:
+        # The assignments API, with the loop prefix Canvas really sends.
+        if parts[:2] == ["api", "v1"] and parts[-1] == "assignments":
+            body = JSON_PREFIX + json.dumps(ASSIGNMENTS)
+            return self._send(body, content_type="application/json; charset=utf-8")
+
+        if parts[0] != "courses" or len(parts) < 2:
             return self._send("<h1>Not found</h1>", status=404)
 
-        title, filename = COURSES[parts[1]]
+        course = parts[1]
+
+        if course == PDF_COURSE:
+            if "files" in parts:
+                text = (SYLLABI_DIR / "cse360_software_engineering.txt").read_text(
+                    encoding="utf-8"
+                )
+                return self._send_bytes(build_pdf(text), "application/pdf")
+            return self._send(
+                PDF_PAGE.format(
+                    title="CSE 445: A Course Whose Syllabus Is A File",
+                    course=PDF_COURSE,
+                )
+            )
+
+        if course not in COURSES:
+            return self._send("<h1>Not found</h1>", status=404)
+
+        title, filename = COURSES[course]
         text = (SYLLABI_DIR / filename).read_text(encoding="utf-8")
 
         # Both the course page and the syllabus page serve the same content, which
@@ -92,6 +194,10 @@ class Handler(BaseHTTPRequestHandler):
             f'<li><a href="/courses/{cid}">{html.escape(title)}</a></li>'
             for cid, (title, _) in sorted(COURSES.items())
         )
+        links += (
+            f'<li><a href="/courses/{PDF_COURSE}">'
+            "CSE 445: a course whose syllabus is a PDF</a></li>"
+        )
         return (
             "<!DOCTYPE html><html><head><meta charset='utf-8'>"
             "<title>Mock Canvas</title></head><body style='font-family:sans-serif;"
@@ -100,10 +206,19 @@ class Handler(BaseHTTPRequestHandler):
             f"<ul>{links}</ul></body></html>"
         )
 
-    def _send(self, body: str, status: int = 200) -> None:
-        payload = body.encode("utf-8")
+    def _send(
+        self,
+        body: str,
+        status: int = 200,
+        content_type: str = "text/html; charset=utf-8",
+    ) -> None:
+        self._send_bytes(body.encode("utf-8"), content_type, status)
+
+    def _send_bytes(
+        self, payload: bytes, content_type: str, status: int = 200
+    ) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)

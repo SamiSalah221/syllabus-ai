@@ -34,6 +34,41 @@ INCLUDE = [
 ]
 
 
+def is_local(pattern: str) -> bool:
+    return "localhost" in pattern or "127.0.0.1" in pattern
+
+
+def store_manifest(manifest: dict) -> dict:
+    """The manifest as the store should see it, with local addresses removed.
+
+    Testing needs the mock Canvas server and a local backend in the manifest;
+    the store must never see either. Doing it here means the development
+    manifest is never edited by hand, so nobody has to remember to put the test
+    entries back afterwards.
+    """
+    import copy
+
+    packaged = copy.deepcopy(manifest)
+
+    packaged["host_permissions"] = [
+        p for p in packaged.get("host_permissions", []) if not is_local(p)
+    ]
+
+    for script in packaged.get("content_scripts", []):
+        script["matches"] = [p for p in script.get("matches", []) if not is_local(p)]
+
+    return packaged
+
+
+def local_patterns(manifest: dict) -> list[str]:
+    """Every local address left anywhere in a manifest."""
+    found = [p for p in manifest.get("host_permissions", []) if is_local(p)]
+    found += [p for p in manifest.get("optional_host_permissions", []) if is_local(p)]
+    for script in manifest.get("content_scripts", []):
+        found += [p for p in script.get("matches", []) if is_local(p)]
+    return found
+
+
 def check() -> tuple[dict, list[str]]:
     """Return the manifest and any problems worth stopping for."""
     problems = []
@@ -58,14 +93,12 @@ def check() -> tuple[dict, list[str]]:
     if not description:
         problems.append("description is empty")
 
-    # The mock Canvas server used for local testing must never reach the store.
-    for script in manifest.get("content_scripts", []):
-        for pattern in script.get("matches", []):
-            if "localhost" in pattern or "127.0.0.1" in pattern:
-                problems.append(
-                    f"content script still matches a local test server: {pattern}. "
-                    "Remove it before packaging (see scripts/mock_canvas.py)."
-                )
+    # The mock Canvas server has to stay in the development manifest to be
+    # testable at all, so the packaged manifest is stripped rather than the
+    # developer being told to edit the file by hand and remember to put it back.
+    # This is only a safety net on what strip_local() produced.
+    for pattern in local_patterns(store_manifest(manifest)):
+        problems.append(f"a local address survived into the package: {pattern}")
 
     # Permissions that nothing uses invite a reviewer's question. Matching on the
     # bare permission name is not good enough: "tabs" appears inside the CSS class
@@ -90,10 +123,14 @@ def check() -> tuple[dict, list[str]]:
 def build(manifest: dict) -> Path:
     BUILD_DIR.mkdir(exist_ok=True)
     target = BUILD_DIR / f"syllabusai-extension-v{manifest['version']}.zip"
+    packaged = store_manifest(manifest)
 
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in INCLUDE:
-            archive.write(EXTENSION_DIR / name, arcname=name)
+            if name == "manifest.json":
+                archive.writestr(name, json.dumps(packaged, indent=2) + "\n")
+            else:
+                archive.write(EXTENSION_DIR / name, arcname=name)
 
     return target
 
