@@ -6,26 +6,31 @@
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![live demo](https://img.shields.io/badge/demo-live-success)](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)
 
-> Never read a syllabus again. Just ask SyllabusAI.
+> Every answer is already in the syllabus. Finding it is the annoying part.
 
-A RAG-powered chatbot that connects to **Canvas LMS**, ingests your course syllabi, and lets you ask natural language questions like:
+A chat panel on your Canvas course pages. Ask the questions you would otherwise
+scroll for:
 
 - "When is the midterm?"
 - "What's the late homework policy?"
 - "How much is the final exam worth?"
 - "Do I need the textbook?"
 
-Instead of digging through a 15-page PDF or emailing your professor, just ask.
+Every answer arrives with the passage of the syllabus it came from, so you can
+check it, and it says it does not know rather than inventing a date.
 
-**Local by default.** No API keys, no cloud services, nothing leaves your machine.
-If you would rather not run a model on your own hardware, point it at any
-OpenAI compatible API instead and change nothing else.
+**Install the extension and it works.** No account, no API key, nothing to run on
+your own machine. It reads the syllabus of whichever course you are looking at,
+takes the due dates from Canvas itself, and keeps your syllabus in your browser
+rather than on a server.
 
-Answers stream token by token, so you start reading before the model has finished
-thinking, and every answer comes with the passage it was drawn from.
+It is free, and it runs on a free plan, so there is a daily limit on questions
+shared across everyone using it. When it runs out it says when it resets, and the
+dates, the calendar export, and the grade calculator keep working regardless.
 
-**[Try it now](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)**, no install and no account.
-It sleeps when nobody is using it, so the first question may take a moment while it wakes up.
+**[Try the demo](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)**
+first if you would rather not install anything. It sleeps when nobody is using it,
+so the first question may take a moment while it wakes up.
 
 [![The demo, answering a question about a syllabus with its sources and key dates](docs/demo.png)](https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/)
 
@@ -85,12 +90,17 @@ encoder reorders what it found. That second stage is what took pooled hit@1 from
 | CI/CD | GitHub Actions |
 | Container | Docker |
 
-## Quick Start
+## Running your own
+
+Nothing below is needed to use SyllabusAI: install the extension and it works.
+This is for running the whole thing yourself, which is worth doing if you want
+your coursework never to leave your machine, or if you are here to read the code.
 
 ### Prerequisites
 
 - Python 3.11+
-- [Ollama](https://ollama.com/) installed and running
+- [Ollama](https://ollama.com/) installed and running, or an API key for any
+  OpenAI compatible provider
 - (Optional) A Canvas LMS API token
 
 ### 1. Install Ollama and pull a model
@@ -131,37 +141,49 @@ streamlit run ui/app.py
 
 ### 6. Open http://localhost:8501
 
-## Chrome Extension (Recommended)
+## The Chrome extension
 
-The Chrome extension injects a chat widget directly into Canvas LMS course pages, so there is no need to switch tabs.
+This is how the thing is meant to be used. It puts the chat panel on your Canvas
+course pages, so there is no tab to switch to and nothing to set up.
 
-The extension reads only the syllabus page of the Canvas course you are looking at,
-and sends it to the backend address you configure, which defaults to your own
-computer. The full statement is in
-[the privacy policy](https://samisalah221.github.io/syllabus-ai/privacy.html).
-
-To build the store package: `python scripts/package_extension.py`. It refuses to
-build if the manifest declares a permission nothing calls, or a description over the
-store's limit.
-
-### Install the Extension
+### Installing it
 
 1. Open `chrome://extensions` in Chrome
-2. Enable **Developer mode** (toggle in top-right)
-3. Click **Load unpacked** and select the `extension/` folder
-4. The SyllabusAI icon appears in your toolbar
+2. Enable **Developer mode**, top right
+3. Click **Load unpacked** and choose the `extension/` folder
+4. Open a Canvas course and click the button in the bottom right corner
 
-### Usage
+That is the whole setup. It talks to the hosted server by default, so there is no
+account to make, no key to paste, and nothing to run locally.
 
-1. Make sure Ollama and the backend are running (steps 1 and 4 above)
-2. Navigate to any Canvas course page (`*.instructure.com/courses/*`)
-3. Click the floating chat button in the bottom-right corner
-4. The extension auto-fetches and ingests the course syllabus on first open
-5. Ask questions about your syllabus directly within Canvas
+**No Canvas API token needed.** It reads the page you are already signed in to.
 
-**No Canvas API token needed.** The extension uses your existing Canvas session to fetch the syllabus.
+If your university hosts Canvas at its own address rather than on
+`instructure.com`, open the extension's popup while you are on that site and press
+the button to turn it on there. Chrome asks once, for that site only.
 
-Click the extension icon in the toolbar to configure the backend URL or check connection status.
+### What happens on first open
+
+The panel reads the syllabus of the course you are on, or downloads it if the page
+links a PDF instead, and pulls the assignment due dates straight from Canvas.
+Then it answers questions, lists the dates, exports them as a calendar file, and
+works out what you need on what is left.
+
+Your syllabus is kept in your browser. The server holds a copy only while it is
+answering and discards it when it goes to sleep, at which point your browser
+quietly sends it again. The full statement is in
+[the privacy policy](https://samisalah221.github.io/syllabus-ai/privacy.html).
+
+### Pointing it somewhere else
+
+The popup has an advanced section for running your own server, which is what the
+rest of this README is about. There is also a field for your own Groq key, which
+means your questions run on your quota instead of the shared daily one.
+
+To build the store package: `python scripts/package_extension.py`. It strips the
+local test addresses out of the manifest it writes, and refuses to build if the
+manifest declares a permission nothing calls or a description over the store's
+limit.
 
 ### Docker
 

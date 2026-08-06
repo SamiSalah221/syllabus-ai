@@ -29,33 +29,43 @@ SyllabusAI adds a chat panel to your Canvas course pages. Ask when the midterm i
 what happens if you hand something in late, or how much the final is worth, and get
 an answer back with the passage of the syllabus it came from, so you can check it.
 
-It also pulls out the things worth having as a list rather than a conversation: every
-key date, the grading breakdown, and a calendar file you can import so the deadlines
-you already had show up alongside everything else.
+Install it and it works. There is no account, no API key, and nothing to run on your
+own computer.
 
-Your syllabus goes to a server you choose. By default that is SyllabusAI running on
-your own computer, which means your coursework never leaves your machine and there is
-no account to make. Setup instructions are in the repository.
+It also pulls out the things worth having as a list rather than a conversation: every
+key date, taken from Canvas itself where Canvas knows them, the grading breakdown, and
+a calendar file you can import so your deadlines show up alongside everything else.
+There is a grade calculator too, for the week fourteen question of what you need on the
+final.
+
+SyllabusAI is free and runs on a free plan, which means there is a limit on how many
+questions it can answer in a day across everyone using it. If you reach it, it tells
+you when it resets, and your dates and your grade calculator keep working in the
+meantime.
 
 What it does:
 - Answers questions about the syllabus of whatever Canvas course you are on
 - Shows the passage behind every answer, so you can verify it
 - Says it does not know instead of inventing a date it cannot find
+- Reads syllabi that are uploaded as a PDF, not just typed into the page
 - Lists key dates and grading weights, and exports deadlines as a calendar file
+- Works out what you need on what is left to hit the grade you want
 - Streams answers as they are written
 
 What it does not do:
 - No analytics, no tracking, no advertising
 - No account, no sign up, no password
-- No reading of anything except the syllabus page you are looking at
+- No reading of anything except the syllabus of the course you are looking at
 
-SyllabusAI is open source under the MIT licence, and its retrieval quality is
-measured against a published set of test questions rather than asserted. Code, setup
-instructions, and the numbers are at:
+Your syllabus is kept in your browser. The server holds it only while it is answering
+and forgets it when it goes to sleep. You are identified by a random number your
+browser made up, and nothing else: not your name, your email, or your Canvas account.
+The privacy policy says exactly where the text goes and who sees it.
+
+SyllabusAI is open source under the MIT licence, and its retrieval quality is measured
+against a published set of test questions rather than asserted. Code, the numbers, and
+the privacy policy are at:
 https://github.com/SamiSalah221/syllabus-ai
-
-Requires a SyllabusAI server. It runs locally with a free local model, or you can
-point it at an API. The repository walks through both.
 ```
 
 ## Privacy tab
@@ -72,34 +82,64 @@ viewing, using the text of that syllabus.
 `storage`
 
 ```
-Stores the backend server address the user configures, and a flag per course
-recording that its syllabus has already been processed so it is not re-sent on every
-visit. Both are local to the user's device.
+Stores the syllabus text of courses the user has opened, together with the dates and
+grading table extracted from it, so the panel keeps working when the server has
+discarded its copy. Also stores the user's settings and a randomly generated
+identifier that separates one installation's courses from another's. All of it is
+local to the user's device.
 ```
 
-`https://*.instructure.com/*`
+`activeTab`
 
 ```
-The extension reads the syllabus text from the Canvas course page the user is viewing
-and injects the chat panel into that page. Canvas is served from instructure.com
-subdomains, so this access is required for the extension to function at all.
+When the user opens the popup, the extension checks the address of the current tab so
+it can offer to enable SyllabusAI for that site if it is a Canvas instance the
+extension does not already cover. It reads only the address, only while the popup is
+open, and only because the user opened it.
 ```
 
-`http://localhost:8000/*` and `http://127.0.0.1:8000/*`
+`scripting`
 
 ```
-The extension sends the syllabus text and the user's questions to a SyllabusAI server
-that the user runs on their own computer, which is the default configuration and the
-one that keeps coursework on the user's machine. Without this the extension has
-nothing to answer with.
+After the user explicitly grants access to their university's own Canvas address, the
+extension registers its content script for that origin. Without this the permission
+the user just granted would have no effect until the browser restarted.
+```
+
+`https://*.instructure.com/*` and `https://canvas.asu.edu/*`
+
+```
+The extension reads the syllabus from the Canvas course page the user is viewing and
+injects the chat panel into that page. Most Canvas instances are served from
+instructure.com subdomains, and canvas.asu.edu is a large one that is not.
+```
+
+Optional host permission, `https://*/*`
+
+```
+Universities host Canvas at their own addresses, such as canvas.university.edu, and
+there is no published list of them to enumerate in advance. This permission is never
+requested at install time. It is requested one origin at a time, from a button in the
+popup, while the user is looking at the site they want to enable, and the content
+script checks that the page is genuinely Canvas before injecting anything. A student
+whose school uses a listed address never sees the request at all.
+```
+
+The hosted server address
+
+```
+The extension sends the syllabus text and the user's questions to the SyllabusAI
+server so it can produce an answer. This is the default and requires no configuration.
+The user can point it at their own server instead in the advanced settings.
 ```
 
 **Remote code**: No. All code is contained in the package.
 
 **Data usage disclosures**
 
-- Website content: collected. Used only to provide the extension's single purpose,
-  by sending it to the user's configured server so it can answer questions about it.
+- Website content: collected. The syllabus of the course the user is viewing and the
+  questions they type are sent to the SyllabusAI server, and from there to the model
+  provider that writes the answer. Used only for that.
 - Not sold to third parties. Not used for advertising, credit assessment, or lending.
 - Not used for any purpose unrelated to the extension's single purpose.
 
@@ -126,7 +166,8 @@ a rejection.
 | Small promo tile | 440x280 | Optional, improves placement |
 
 At least one screenshot is required. The most convincing one is the panel open on a
-real course page with an answer and its sources visible.
+real course page with an answer and its sources visible. `python scripts/mock_canvas.py`
+gives a stand in if a real course is not handy, but a real one is better.
 
 ## Before submitting
 
@@ -136,6 +177,7 @@ real course page with an answer and its sources visible.
 - [ ] Confirm the privacy policy URL loads
 - [ ] Register the developer account (one time 5 dollar fee)
 
-Review usually takes a few days. An extension that talks to localhost sometimes draws
-a follow up question, which the permission justifications above are written to answer
-before it is asked.
+Review usually takes a few days. The broad optional host permission is the thing most
+likely to draw a follow up question, which the justification above is written to
+answer before it is asked. Note that packaging strips the localhost entries out of the
+manifest automatically, so the submitted build never mentions a local server.

@@ -39,77 +39,115 @@
 <body>
 
 <h1>Privacy Policy</h1>
-<p class="updated">SyllabusAI for Canvas. Last updated 3 August 2026.</p>
+<p class="updated">SyllabusAI for Canvas. Last updated 5 August 2026.</p>
 
 <div class="callout">
-  <strong>The short version.</strong> The extension reads the syllabus on the Canvas
-  page you are viewing and sends it to a server address that you choose. By default
-  that address is <code>http://localhost:8000</code>, a server running on your own
-  computer, so nothing leaves your machine. There is no analytics, no tracking, and
-  no account.
+  <strong>The short version.</strong> The extension reads the syllabus of the Canvas
+  course you are looking at and sends it to the SyllabusAI server, which passes it to
+  a language model to produce an answer. There is no account and no sign up. You are
+  identified only by a random number your browser made up, which is there to keep your
+  courses separate from someone else's and nothing more. Your syllabus is kept in your
+  browser. The server keeps it only while it is answering, and forgets it when it goes
+  to sleep.
 </div>
 
 <h2>What the extension reads</h2>
 <ul>
   <li>The text of the syllabus page for the Canvas course you are currently viewing,
-      along with the assignment names listed on it.</li>
+      and the syllabus file if the page links one instead.</li>
+  <li>The assignments listed for that course, with their due dates and points.</li>
   <li>The course id from the page address, and the course name from the page.</li>
   <li>The questions you type into the chat box.</li>
 </ul>
 <p>
-  It reads these only on <code>*.instructure.com</code> course pages, and only when
-  you open the chat panel. It does not read any other page, and it does not read your
-  grades, your messages, or anyone else's work.
+  It reads these only on a Canvas course page, and only when you open the panel. It
+  does not read any other page. It does not read your grades, your messages, your
+  submissions, or anyone else's work.
 </p>
 
 <h2>Where that goes</h2>
 <p>
-  To the backend address configured in the extension settings, and nowhere else. That
-  address defaults to <code>http://localhost:8000</code>, which is a SyllabusAI server
-  running on your own computer. In that setup your syllabus and your questions never
-  leave your machine.
+  To the SyllabusAI server at
+  <code>syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io</code>, which is run
+  by the author and hosted on Microsoft Azure in the eastern United States.
 </p>
 <p>
-  If you change that address to point at a server on the internet, then your syllabus
-  text and your questions are sent to whoever runs that server. That is your choice
-  and your responsibility to make knowingly. The extension does not have a default
-  remote server, and the author does not operate one that the extension talks to.
+  To answer a question, that server sends the relevant passages of your syllabus and
+  your question to <a href="https://groq.com/privacy-policy/">Groq</a>, the company
+  whose language model writes the answer. Groq's handling of that text is covered by
+  their own policy. Nothing is sent to anyone else, and nothing is sold or shared with
+  advertisers or data brokers.
 </p>
 <p>
-  If you configure your own server to use a cloud model provider, your syllabus text
-  and questions are sent on to that provider so it can produce an answer. Which
-  provider, if any, is entirely down to how you set your server up.
+  You can point the extension at a different server, including one running on your own
+  computer, in the extension's advanced settings. Then your syllabus goes there instead
+  and never touches the author's server.
 </p>
 
-<h2>What is stored on your computer</h2>
+<h2>What the server keeps, and for how long</h2>
+<p>
+  The server holds an indexed copy of your syllabus so it can find the passage that
+  answers a question, plus the dates and grading table it read out of it. It is
+  deliberately built to keep nothing permanently: it shuts down when nobody is using
+  it, and everything it was holding is discarded at that point. When you next ask a
+  question, your browser quietly sends the syllabus again from its own copy.
+</p>
+<p>
+  A short random identifier for your browser is used as the folder name for your
+  courses while they are there. It is not linked to your name, your email, your
+  university, or your Canvas account, because none of those are ever sent.
+</p>
+<p>
+  Your questions and the answers are held in memory for the length of a conversation
+  so follow up questions make sense, and are lost when the server restarts. They are
+  not written to a database. The server logs which requests it served and how long
+  they took, without the contents.
+</p>
+
+<h2>What is stored in your browser</h2>
 <p>Using Chrome's extension storage, on your device only:</p>
 <ul>
-  <li>The backend address you set.</li>
-  <li>A small flag per course recording that its syllabus has already been processed,
-      so it is not sent again every time you open the panel.</li>
+  <li>The syllabus text for courses you have opened, and the dates and grading table
+      read out of it, so the panel still works when the server has forgotten them.</li>
+  <li>The random identifier described above.</li>
+  <li>The server address, if you changed it, and your own model provider key, if you
+      chose to add one.</li>
 </ul>
 <p>
-  Removing the extension removes both. Chat history is not stored by the extension:
-  it lives in the page and disappears when you close the tab.
+  Removing the extension removes all of it. Chat history is not stored: it lives in the
+  page and disappears when you close the tab.
+</p>
+
+<h2>If you bring your own API key</h2>
+<p>
+  This is optional and most people will not need it. A key you enter is stored in your
+  browser and sent with each question so the answer is generated on your own quota
+  instead of the shared one. The server uses it for that one request and does not store
+  it or write it to a log.
 </p>
 
 <h2>What is not collected</h2>
 <ul>
   <li>No analytics, telemetry, or usage tracking of any kind.</li>
   <li>No advertising identifiers, and no data sold or shared with anyone.</li>
-  <li>No account, email address, or password. There is nothing to sign up for.</li>
+  <li>No account, email address, name, or password. There is nothing to sign up for.</li>
   <li>No Canvas credentials. The extension reads the page you are already signed in
       to and never sees your password or session token.</li>
 </ul>
 
 <h2>Permissions, and why each one exists</h2>
 <ul>
-  <li><code>storage</code>: to remember your backend address and which courses have
-      been processed.</li>
-  <li><code>https://*.instructure.com/*</code>: to read the syllabus on the Canvas
-      page you are viewing, and to show the chat panel there.</li>
-  <li><code>http://localhost:8000/*</code> and <code>http://127.0.0.1:8000/*</code>:
-      to talk to a SyllabusAI server running on your own computer.</li>
+  <li><code>storage</code>: to keep your syllabus and settings in your browser.</li>
+  <li><code>activeTab</code>: so the popup can tell which site you are on when you ask
+      to turn SyllabusAI on for a Canvas it does not already know about.</li>
+  <li><code>scripting</code>: to start working on such a site once you have said yes.</li>
+  <li><code>https://*.instructure.com/*</code> and <code>https://canvas.asu.edu/*</code>:
+      to read the syllabus on the Canvas page you are viewing, and show the panel there.</li>
+  <li>Any other site: requested only when you press the button asking for it, one site
+      at a time. Universities host Canvas at their own addresses, and there is no way to
+      list them all in advance. The panel appears only on a course page of a site you
+      approved, and only if the page really is Canvas.</li>
+  <li>The SyllabusAI server address: to ask it questions.</li>
 </ul>
 
 <h2>Children</h2>
