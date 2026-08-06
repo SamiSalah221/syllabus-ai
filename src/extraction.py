@@ -90,6 +90,126 @@ Rules:
 - If the syllabus does not state something, use null or an empty list."""
 
 
+# The head of a syllabus is almost always the part that names the instructor,
+# the meeting times, and the contact details, so it is kept whole.
+HEAD_CHARS = 3000
+
+# How many lines either side of an interesting line to carry along, so a table
+# row keeps the heading that explains it.
+CONTEXT_LINES = 2
+
+GRADING_WORDS = (
+    "grade", "grading", "weight", "worth", "percent", "points", "breakdown",
+    "assessment", "evaluation", "exam", "midterm", "final", "quiz", "homework",
+    "assignment", "project", "participation", "attendance", "curve",
+)
+
+POLICY_WORDS = (
+    "late", "extension", "make up", "makeup", "office hour", "email", "contact",
+    "academic integrity", "accommodation", "absence",
+)
+
+MONTHS = (
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+    "jan ", "feb ", "mar ", "apr ", "jun ", "jul ", "aug ", "sep ", "oct ",
+    "nov ", "dec ",
+)
+
+_DATE_SHAPE = re.compile(r"\b\d{1,2}[/-]\d{1,2}\b|\b20\d\d-\d\d-\d\d\b")
+
+
+def _strength(line: str) -> int:
+    """How strongly a line looks like an answer. Higher is taken first.
+
+    The ranking matters more than it looks. Taking lines in document order
+    instead lets the boilerplate every syllabus opens with (integrity,
+    accommodation, contact the office) spend the whole budget before the reader
+    ever reaches the grading table, which is exactly the failure this is meant
+    to fix. Measured: on a padded syllabus, first come first served found no
+    grade components at all.
+    """
+    lowered = line.lower()
+
+    # A percentage or a real date is the thing itself, not a mention of it.
+    if "%" in line or _DATE_SHAPE.search(line):
+        return 3
+    if any(word in lowered for word in MONTHS) and any(ch.isdigit() for ch in line):
+        return 3
+
+    if any(word in lowered for word in GRADING_WORDS):
+        return 2
+    if any(word in lowered for word in POLICY_WORDS):
+        return 1
+    return 0
+
+
+def select_segments(text: str, max_chars: int) -> str:
+    """Choose which parts of a long syllabus to send for extraction.
+
+    Cutting at a fixed number of characters is the obvious approach and it fails
+    in a specific way: grading tables usually sit in the middle or at the end of
+    a syllabus, past the cut, so a long document reliably yields zero grade
+    components. That was seen on real courses.
+
+    So the head is kept whole, and the rest of the budget goes to the lines that
+    actually carry the answers, each with a couple of lines of context so a table
+    row keeps its heading. Order is preserved, and a marker is left where text
+    was dropped so the model is not misled into thinking the document is
+    continuous.
+    """
+    if len(text) <= max_chars:
+        return text
+
+    # Taken by character rather than by line on purpose. A syllabus pasted as one
+    # enormous paragraph has no line to stop at, and a line based head would
+    # select nothing at all from it.
+    head_chars = min(HEAD_CHARS, max_chars)
+    head = text[:head_chars]
+
+    lines = text[head_chars:].splitlines()
+    budget = max_chars - len(head)
+
+    scored = [(index, _strength(line)) for index, line in enumerate(lines)]
+    # Strongest first, and within a strength keep document order so a table is
+    # taken from the top rather than the middle.
+    ordered = sorted(
+        (item for item in scored if item[1] > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+
+    keep: set[int] = set()
+    for index, _ in ordered:
+        window = range(
+            max(0, index - CONTEXT_LINES), min(len(lines), index + CONTEXT_LINES + 1)
+        )
+        cost = sum(len(lines[i]) + 1 for i in window if i not in keep)
+        if cost > budget:
+            # A later line may still be cheap enough, so keep looking rather
+            # than stopping at the first thing that does not fit.
+            continue
+
+        keep.update(window)
+        budget -= cost
+
+    if not keep:
+        # Nothing in the tail looked like an answer, so spend the budget the
+        # ordinary way rather than sending only the head.
+        return text[:max_chars]
+
+    selected: list[str] = [head]
+    previous = -1
+    for index in sorted(keep):
+        if index != previous + 1:
+            selected.append("[...]")
+        selected.append(lines[index])
+        previous = index
+
+    # The markers and joins add characters the budget did not account for, and
+    # the cap is a real provider limit rather than a preference.
+    return "\n".join(selected)[:max_chars]
+
+
 def _extract_json(raw: str) -> dict:
     text = raw.strip()
     fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
@@ -148,14 +268,15 @@ def extract_summary(course_id: int, course_name: str, syllabus_text: str) -> Cou
 
     The whole syllabus is sent rather than retrieved chunks, because the point is
     to catch every date, and chunking is exactly what scatters them. It is capped
-    at EXTRACTION_MAX_CHARS first: a real syllabus can exceed the tokens per minute
-    a free tier allows, and a truncated extraction beats none at all.
+    at EXTRACTION_MAX_CHARS first, since a real syllabus can exceed the tokens per
+    minute a free tier allows, but the cap picks the parts that carry answers
+    rather than simply cutting at the limit. See select_segments.
     """
-    text = syllabus_text[:EXTRACTION_MAX_CHARS]
+    text = select_segments(syllabus_text, EXTRACTION_MAX_CHARS)
     if len(syllabus_text) > EXTRACTION_MAX_CHARS:
         logger.info(
             f"Syllabus for course {course_id} is {len(syllabus_text)} characters, "
-            f"extracting from the first {EXTRACTION_MAX_CHARS}"
+            f"extracting from {len(text)} selected characters"
         )
 
     provider = get_provider()
@@ -174,8 +295,10 @@ def extract_summary(course_id: int, course_name: str, syllabus_text: str) -> Cou
     except Exception as e:
         if not _looks_like_a_size_limit(e):
             raise
-        # Halve it and try once more rather than losing the summary entirely.
-        text = text[: len(text) // 2]
+        # Halve the budget and choose again rather than losing the summary
+        # entirely. Re-selecting beats cutting the selection in half, which
+        # would throw away whichever answers happened to sit at the end.
+        text = select_segments(syllabus_text, EXTRACTION_MAX_CHARS // 2)
         logger.info(f"Provider rejected the size, retrying course {course_id} at {len(text)} chars")
         raw = ask(text)
 

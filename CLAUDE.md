@@ -75,6 +75,44 @@ one another test module imported, and `pytest.raises` silently stops matching. T
 symptom is tests that pass alone and fail in the suite. `tests/test_hosted.py`
 monkeypatches module attributes instead.
 
+### Why a long syllabus produced no grading table (2026-08-05)
+
+Extraction used to cut at `EXTRACTION_MAX_CHARS` and send the first 16,000
+characters. Grading tables sit in the middle or at the end of a syllabus, so a
+long document reliably produced zero grade components. That is what happened on
+two of three real courses.
+
+`select_segments()` keeps the head whole (instructor, meeting times, contact)
+and spends the rest of the budget on the lines that carry answers, each with two
+lines of context so a table row keeps its heading.
+
+**Order the candidates by strength, not by position.** The first version walked
+the document in order and it still scored zero: the boilerplate every syllabus
+opens with (academic integrity, accommodation, contact the office) matched the
+policy vocabulary and consumed the entire budget before the reader ever reached
+the grading table. Lines holding a percentage or a real date outrank lines that
+merely mention grading, which outrank policy words.
+
+Measured on a 28,346 character syllabus, same model, same cap:
+
+| | grade components | key dates |
+|---|---|---|
+| naive truncation | 0 | 0 |
+| segment selection | 5 (totalling 100 percent) | 5 |
+
+Two edge cases with tests, both of which returned an empty document in earlier
+versions: a syllabus pasted as one enormous line with no line breaks (the head is
+taken by character, not by line), and a tail where nothing scores at all (falls
+back to plain truncation). The final result is sliced to the cap because the
+`[...]` markers and joins add characters the budget did not count, and the cap is
+a real provider limit rather than a preference.
+
+`evals/extraction_eval.py` scores this properly against hand labelled real
+syllabi in `data/eval/real_syllabi/`. It is not wired into CI: it costs a model
+call per syllabus, and the labels are a judgement about what a person can find in
+the document. **The corpus does not exist yet.** Until Sami adds one, extraction
+quality on real syllabi is improved but still unmeasured.
+
 ### Where dates come from now (2026-08-05)
 
 Two sources, and they disagree. Canvas holds a real timestamp on every
