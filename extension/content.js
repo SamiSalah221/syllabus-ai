@@ -489,6 +489,12 @@
             <span class="syllabusai-title">SyllabusAI</span>
             <span class="syllabusai-course">${escapeHtml(courseName)}</span>
           </div>
+          <button class="syllabusai-refresh" title="Read this syllabus again">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <polyline points="21 3 21 9 15 9"/>
+            </svg>
+          </button>
           <button class="syllabusai-close" title="Close">&times;</button>
         </div>
         <div class="syllabusai-tabs">
@@ -516,6 +522,7 @@
     // Event listeners
     document.getElementById("syllabusai-fab").addEventListener("click", togglePanel);
     document.querySelector(".syllabusai-close").addEventListener("click", togglePanel);
+    document.querySelector(".syllabusai-refresh").addEventListener("click", reingest);
     document.getElementById("syllabusai-input").addEventListener("submit", handleSubmit);
     root.querySelectorAll(".syllabusai-tab").forEach((tab) => {
       tab.addEventListener("click", () => showTab(tab.dataset.tab));
@@ -1321,14 +1328,28 @@
     status.appendChild(button);
   }
 
+  // Always available from the header, not only after something has gone wrong.
+  // A course can be ingested perfectly and still hold the wrong thing: the
+  // syllabus was a file this did not know how to open yet, or the instructor
+  // changed it. From the outside those look exactly like a course that worked.
   async function reingest() {
     if (isIngesting) return;
+
     isIngested = false;
     factsLoaded = false;
     gradeRows = null;
-    // The stored summary is dropped too, so a refresh actually re-reads the
-    // syllabus rather than handing the old facts straight back to the server.
-    cached = { ...cached, summary: null };
+    officialGrade = null;
+
+    // Everything read from the page goes, not just the facts. Keeping the old
+    // text would mean re-reading a syllabus and getting the same wrong answer,
+    // which is the whole thing this button exists to escape.
+    cached = { ...cached, summary: null, syllabusText: "", assignments: [] };
+
+    const panel = document.getElementById("syllabusai-facts");
+    if (panel) panel.textContent = "";
+    const grades = document.getElementById("syllabusai-grades");
+    if (grades) grades.textContent = "";
+
     await ingestCurrentCourse();
   }
 

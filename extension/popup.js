@@ -43,6 +43,39 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // A course read before a fix went in keeps whatever it got at the time, and
+  // nothing about it looks wrong from the outside. This is the way out for all
+  // of them at once, rather than visiting each course and refreshing it.
+  setUpForgetAll();
+
+  function setUpForgetAll() {
+    const count = document.getElementById("saved-count");
+    const button = document.getElementById("forget-all");
+
+    const describe = () =>
+      chrome.storage.local.get(null, (all) => {
+        const courses = Object.keys(all).filter((k) => k.startsWith("course_"));
+        count.textContent =
+          courses.length === 0
+            ? "None saved yet."
+            : `${courses.length} saved in this browser. Clearing them means each course is read fresh the next time you open it, which is what you want after an update.`;
+        button.disabled = courses.length === 0;
+      });
+
+    describe();
+
+    button.addEventListener("click", () => {
+      chrome.storage.local.get(null, (all) => {
+        const courses = Object.keys(all).filter((k) => k.startsWith("course_"));
+        chrome.storage.local.remove(courses, () => {
+          button.textContent = "Cleared";
+          setTimeout(() => (button.textContent = "Read them all again next time"), 1800);
+          describe();
+        });
+      });
+    });
+  }
+
   saveBtn.addEventListener("click", () => {
     const url = urlInput.value.trim().replace(/\/+$/, "");
     chrome.storage.local.set({ backendUrl: url || DEFAULT_BACKEND_URL }, () => {
