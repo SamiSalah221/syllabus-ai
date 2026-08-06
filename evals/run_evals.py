@@ -104,26 +104,15 @@ def build_index(corpus: dict[str, str], ids: dict[str, int]) -> int:
 
 
 def reopen_chroma() -> None:
-    """Drop every cached Chroma client so reads start from committed state.
+    """Make reads start from committed state after this process wrote the index.
 
-    Reading a collection in the same process that just wrote it intermittently
-    fails with "Error creating hnsw segment reader: Nothing found on disk", and
-    the failure persists for that process no matter how many times the query is
-    retried. A brand new process always reads the same data correctly, so the
-    fix is to make the reader look like a new process: Chroma caches a system per
-    persist path, and dropping that cache along with our own handles forces the
-    index to be opened fresh from disk.
+    The reasoning lives in src/store.py, next to the cache it clears. It is
+    re-exported here because this harness called it first and the name is
+    referenced in the project notes.
     """
-    from src.store import reset_stores
+    from src.store import reopen_chroma as _reopen
 
-    try:
-        from chromadb.api.shared_system_client import SharedSystemClient
-
-        SharedSystemClient.clear_system_cache()
-    except Exception as e:  # pragma: no cover - depends on chromadb internals
-        print(f"  note: could not clear the Chroma system cache ({e})")
-
-    reset_stores()
+    _reopen()
 
 
 def evaluate_retrieval(

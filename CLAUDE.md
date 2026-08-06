@@ -301,10 +301,22 @@ of problem from the demo path.
   between writer and reader, and writing each run into a fresh directory. A brand new
   process always reads the same data correctly.
 
-  The fix is `reopen_chroma()` in `evals/run_evals.py`, called after the index is
-  built. Chroma caches a system per persist path in `SharedSystemClient`, so dropping
-  that cache plus our own handles makes the reader behave like a new process.
+  The fix is `reopen_chroma()`, which now lives in `src/store.py` (the eval harness
+  re-exports it). Chroma caches a system per persist path in `SharedSystemClient`, so
+  dropping that cache plus our own handles makes the reader behave like a new process.
   Verified over eight consecutive runs with identical results.
+
+  **This was also hitting the hosted demo, and nobody noticed (found 2026-08-05).**
+  The eval harness was fixed; `src/demo.py` was not. Preload writes five collections
+  at startup and the same process then answers questions about them, which is exactly
+  the broken case. Measured with a negative control over six fresh processes each
+  way: without the call, two of six cold starts left one course returning a 500 for
+  the life of the container, so a recruiter who picked that course saw a broken demo
+  roughly a third of the time. With it, six of six were clean. `preload()` now calls
+  it whenever it ingested anything, and `tests/test_demo_mode.py` asserts that.
+
+  Anything that writes a batch of collections and then reads them in the same process
+  has to call `reopen_chroma()`. That is the rule, not "the eval harness needs it".
 
   The drive was checked while diagnosing this and was clean (`fsutil dirty query E:`
   returned `NOT Dirty`), so it is a Chroma issue, not the USB enclosure. CI on Ubuntu

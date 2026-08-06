@@ -86,6 +86,15 @@ def preload() -> int:
         ingested += 1
         logger.info(f"Preloaded demo course {course_id}: {title}")
 
+    if ingested:
+        # This process just wrote these collections and is about to serve reads
+        # from them, which is exactly the case Chroma gets wrong. Without this,
+        # roughly one of the five courses answers with a 500 for as long as the
+        # container lives, and a visitor picking that one sees a broken demo.
+        from src.store import reopen_chroma
+
+        reopen_chroma()
+
     return ingested
 
 

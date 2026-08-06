@@ -108,3 +108,30 @@ def reset_stores() -> None:
     """Drop cached collections. Required after the persist directory is removed."""
     with _stores_lock:
         _stores.clear()
+
+
+def reopen_chroma() -> None:
+    """Drop every cached Chroma client so reads start from committed state.
+
+    Reading a collection in the same process that just wrote it intermittently
+    fails with "Error creating hnsw segment reader: Nothing found on disk", and
+    the failure persists for that process no matter how many times the query is
+    retried. A brand new process always reads the same data correctly, so the
+    fix is to make the reader look like a new process: Chroma caches a system per
+    persist path, and dropping that cache along with our own handles forces the
+    index to be opened fresh from disk.
+
+    Anything that writes a batch of collections and then serves reads from them
+    has to call this. That is the evaluation harness and, less obviously, the
+    demo preload: it indexes five syllabi at startup and the same process then
+    answers questions about them. Without this roughly one of the five came back
+    as a 500 for the entire life of the container.
+    """
+    try:
+        from chromadb.api.shared_system_client import SharedSystemClient
+
+        SharedSystemClient.clear_system_cache()
+    except Exception as e:  # pragma: no cover - depends on chromadb internals
+        logger.warning(f"Could not clear the Chroma system cache: {e}")
+
+    reset_stores()

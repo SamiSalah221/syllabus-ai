@@ -95,6 +95,40 @@ def test_preload_indexes_every_bundled_syllabus(mock_has, mock_summary, mock_ing
     assert len(text) > 500
 
 
+@patch("src.store.reopen_chroma")
+@patch("src.demo.ingest_from_text")
+@patch("src.demo.load_summary", return_value=None)
+@patch("src.demo.has_course_data", return_value=False)
+def test_preload_reopens_chroma_before_anyone_reads(
+    mock_has, mock_summary, mock_ingest, mock_reopen
+):
+    """Chroma cannot reliably read a collection the same process just wrote.
+
+    Preload writes five and the same process then answers questions about them.
+    Measured without this call: two of six cold starts left a course returning a
+    500 for the life of the container, and a visitor picking that course saw a
+    broken demo.
+    """
+    from src.demo import preload
+
+    preload()
+
+    mock_reopen.assert_called_once()
+
+
+@patch("src.store.reopen_chroma")
+@patch("src.demo.ingest_from_text")
+@patch("src.demo.has_course_data", return_value=True)
+def test_preload_does_not_reopen_chroma_when_it_wrote_nothing(
+    mock_has, mock_ingest, mock_reopen
+):
+    from src.demo import preload
+
+    preload()
+
+    mock_reopen.assert_not_called()
+
+
 @patch("src.demo.ingest_from_text")
 @patch("src.demo.has_course_data", return_value=True)
 def test_preload_is_a_no_op_on_a_warm_restart(mock_has, mock_ingest):
