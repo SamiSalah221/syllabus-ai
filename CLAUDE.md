@@ -75,6 +75,35 @@ one another test module imported, and `pytest.raises` silently stops matching. T
 symptom is tests that pass alone and fail in the suite. `tests/test_hosted.py`
 monkeypatches module attributes instead.
 
+### The extension tabs were never actually visible (2026-08-05)
+
+`.syllabusai-hidden` existed only as `#syllabusai-panel.syllabusai-hidden`, the
+open and close animation, which fades rather than removes. Nothing ever defined a
+generic "hide this pane" rule, so `showTab()` added a class that did nothing and
+every tab rendered the chat as well as its own content, stacked. This shipped in
+v1.1.0 and went unnoticed because the Course facts tab was never looked at, only
+clicked past. Fixed with an id-scoped `display: none` for the panes.
+
+The lesson is about verification, not CSS: the tab code was correct, the class was
+applied correctly, and a DOM assertion would have passed. Only a screenshot showed
+it. Look at the pixels for anything a user looks at.
+
+### Testing the extension without loading it into Chrome (2026-08-05)
+
+Playwright cannot load an unpacked extension through the MCP tools, and installing
+Playwright locally is a heavy download. What works instead: serve `content.js`,
+`background.js`, and `content.css` over a static file server, then inject them into
+a mock Canvas page as script tags along with a small `chrome` shim (storage,
+runtime.sendMessage, runtime.connect port pairs). Both real files run unmodified;
+only the browser extension API surface is stubbed.
+
+The shim must support **both** callback and promise forms of
+`chrome.storage.local`, because MV3 supports both and this extension uses both.
+A callback-only shim fails with "cb is not a function" inside `getInstallId`.
+
+Harness lives in the session scratchpad, not the repo. Rebuild it from this note if
+it is needed again.
+
 ### The daily budget, and what it really buys (2026-08-05)
 
 Groq's free tier is 100,000 tokens a day for **everyone put together**. Measured

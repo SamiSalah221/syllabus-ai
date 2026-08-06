@@ -77,6 +77,13 @@
       courseId: parseInt(courseId),
       question,
       sessionId,
+      canvasHost: window.location.hostname,
+      // Sent so the worker can rebuild a course the server has forgotten
+      // without asking the student to do anything.
+      syllabusText: cached.syllabusText,
+      courseName: cached.courseName || courseName,
+      assignments: cached.assignments,
+      summary: cached.summary,
     });
   }
 
@@ -102,12 +109,18 @@
         } else if (msg.type === "token") {
           receivedAnything = true;
           onToken(msg.content);
+        } else if (msg.type === "reingested") {
+          // The server had forgotten this course and rebuilt it from our copy.
+          if (msg.summary) saveCache({ summary: msg.summary });
         } else if (msg.type === "done") {
           port.disconnect();
           receivedAnything ? resolve(sources) : reject(new Error("empty stream"));
         } else if (msg.type === "error") {
           port.disconnect();
-          reject(new Error(msg.error || "stream failed"));
+          const failure = new Error(msg.error || "stream failed");
+          failure.code = msg.code;
+          failure.retryAt = msg.retryAt;
+          reject(failure);
         }
       });
 
@@ -120,29 +133,41 @@
         courseId: parseInt(courseId),
         question,
         sessionId,
+        canvasHost: window.location.hostname,
+        syllabusText: cached.syllabusText,
+        courseName: cached.courseName || courseName,
+        assignments: cached.assignments,
+        summary: cached.summary,
       });
     });
   }
 
-  async function apiIngest(courseId, courseName, syllabusText) {
+  async function apiIngest(courseId, courseName, syllabusText, assignments, summary) {
     return sendToBackground({
       type: "INGEST",
       courseId: parseInt(courseId),
       courseName,
       syllabusText,
+      assignments,
+      summary,
+      canvasHost: window.location.hostname,
     });
   }
 
-  async function apiHealthCheck() {
-    return sendToBackground({ type: "HEALTH_CHECK" });
-  }
-
   async function apiSummary(courseId) {
-    return sendToBackground({ type: "SUMMARY", courseId: parseInt(courseId) });
+    return sendToBackground({
+      type: "SUMMARY",
+      courseId: parseInt(courseId),
+      canvasHost: window.location.hostname,
+    });
   }
 
-  async function apiCalendarUrl(courseId) {
-    return sendToBackground({ type: "CALENDAR_URL", courseId: parseInt(courseId) });
+  async function apiCalendarFile(courseId) {
+    return sendToBackground({
+      type: "CALENDAR_FILE",
+      courseId: parseInt(courseId),
+      canvasHost: window.location.hostname,
+    });
   }
 
   // --- Chat widget ---
@@ -155,11 +180,45 @@
   let isOpen = false;
   let isIngested = false;
   let isIngesting = false;
+  let quotaBlock = null;
 
-  // Check if already ingested
-  chrome.storage.local.get([`ingested_${courseId}`], (result) => {
-    isIngested = !!result[`ingested_${courseId}`];
-  });
+  // What this browser knows about the course: the syllabus it scraped and the
+  // facts the server extracted from it. This is the copy of record. The server
+  // scales to zero and throws its index away, so keeping the source here is what
+  // makes that invisible, and it means the dates and the grade calculator still
+  // work when the server cannot be reached at all.
+  const CACHE_KEY = `course_${window.location.hostname}_${courseId}`;
+  const MAX_CACHED_COURSES = 15;
+  let cached = {};
+
+  function loadCache() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([CACHE_KEY], (result) => {
+        cached = result[CACHE_KEY] || {};
+        isIngested = !!cached.syllabusText;
+        resolve(cached);
+      });
+    });
+  }
+
+  function saveCache(patch) {
+    cached = { ...cached, ...patch, updatedAt: Date.now() };
+    chrome.storage.local.set({ [CACHE_KEY]: cached }, pruneCache);
+  }
+
+  // Local storage for an extension is capped, and a syllabus is a few kilobytes,
+  // so a student who takes four years of courses would eventually fill it.
+  function pruneCache() {
+    chrome.storage.local.get(null, (all) => {
+      const courses = Object.keys(all)
+        .filter((key) => key.startsWith("course_"))
+        .map((key) => ({ key, updatedAt: (all[key] || {}).updatedAt || 0 }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+
+      const stale = courses.slice(MAX_CACHED_COURSES).map((c) => c.key);
+      if (stale.length > 0) chrome.storage.local.remove(stale);
+    });
+  }
 
   function createWidget() {
     const root = document.createElement("div");
@@ -184,10 +243,12 @@
         <div class="syllabusai-tabs">
           <button class="syllabusai-tab syllabusai-tab-active" data-tab="chat">Chat</button>
           <button class="syllabusai-tab" data-tab="facts">Course facts</button>
+          <button class="syllabusai-tab" data-tab="grades">Grades</button>
         </div>
         <div id="syllabusai-status"></div>
         <div id="syllabusai-messages"></div>
         <div id="syllabusai-facts" class="syllabusai-hidden"></div>
+        <div id="syllabusai-grades" class="syllabusai-hidden"></div>
         <form id="syllabusai-input">
           <input type="text" id="syllabusai-text" placeholder="Ask about your syllabus..." autocomplete="off" />
           <button type="submit" id="syllabusai-send" title="Send">
@@ -219,9 +280,11 @@
     const isChat = name === "chat";
     document.getElementById("syllabusai-messages").classList.toggle("syllabusai-hidden", !isChat);
     document.getElementById("syllabusai-input").classList.toggle("syllabusai-hidden", !isChat);
-    document.getElementById("syllabusai-facts").classList.toggle("syllabusai-hidden", isChat);
+    document.getElementById("syllabusai-facts").classList.toggle("syllabusai-hidden", name !== "facts");
+    document.getElementById("syllabusai-grades").classList.toggle("syllabusai-hidden", name !== "grades");
 
-    if (!isChat) loadFacts();
+    if (name === "facts") loadFacts();
+    if (name === "grades") loadGrades();
   }
 
   let factsLoaded = false;
@@ -233,14 +296,24 @@
     panel.textContent = "Loading course facts...";
 
     const result = await apiSummary(courseId);
-    if (!result.success) {
-      panel.textContent =
-        "No course facts yet. Open the chat tab so the syllabus gets processed first.";
+
+    if (result.success) {
+      factsLoaded = true;
+      saveCache({ summary: result.data });
+      renderFacts(panel, result.data);
       return;
     }
 
-    factsLoaded = true;
-    renderFacts(panel, result.data);
+    // The server forgets courses when it sleeps, and it may be out of budget or
+    // unreachable. None of that should hide facts this browser already has.
+    if (cached.summary) {
+      factsLoaded = true;
+      renderFacts(panel, cached.summary);
+      return;
+    }
+
+    panel.textContent =
+      "No course facts yet. Open the chat tab so the syllabus gets read first.";
   }
 
   function renderFacts(panel, summary) {
@@ -271,15 +344,12 @@
         });
       panel.appendChild(list);
 
-      apiCalendarUrl(courseId).then((res) => {
-        if (!res.success) return;
-        const link = document.createElement("a");
-        link.className = "syllabusai-calendar-link";
-        link.href = res.url;
-        link.textContent = "Add these to your calendar";
-        link.setAttribute("download", "");
-        panel.appendChild(link);
-      });
+      const download = document.createElement("button");
+      download.type = "button";
+      download.className = "syllabusai-calendar-link";
+      download.textContent = "Add these to your calendar";
+      download.addEventListener("click", () => downloadCalendar(download));
+      panel.appendChild(download);
     }
 
     if (grading.length > 0) {
@@ -310,11 +380,205 @@
     });
   }
 
+  // Fetched through the service worker rather than linked, because a download
+  // link carries no headers and the server would look in the wrong place.
+  async function downloadCalendar(button) {
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = "Preparing...";
+
+    const result = await apiCalendarFile(courseId);
+    if (!result.success) {
+      button.textContent = "Could not build the calendar file";
+      button.disabled = false;
+      setTimeout(() => (button.textContent = original), 4000);
+      return;
+    }
+
+    const blob = new Blob([result.ics], { type: "text/calendar" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `course_${courseId}_deadlines.ics`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+
+    button.textContent = original;
+    button.disabled = false;
+  }
+
   function sectionTitle(text) {
     const heading = document.createElement("h4");
     heading.className = "syllabusai-facts-title";
     heading.textContent = text;
     return heading;
+  }
+
+  // --- Grade calculator ---
+  //
+  // The same arithmetic as src/grades.py, kept here so it runs with no server at
+  // all: it works offline, and it keeps working on a day the questions have run
+  // out. Nothing is clamped. Needing 104 percent on the final is the honest
+  // answer that a target is gone, and needing less than zero means it is safe.
+
+  function currentGrade(rows) {
+    const graded = rows.filter((r) => r.earned !== null);
+    const weight = graded.reduce((sum, r) => sum + r.weight, 0);
+    if (weight <= 0) return null;
+    return graded.reduce((sum, r) => sum + r.earned * r.weight, 0) / weight;
+  }
+
+  function pointsLockedIn(rows) {
+    return rows
+      .filter((r) => r.earned !== null)
+      .reduce((sum, r) => sum + (r.earned * r.weight) / 100, 0);
+  }
+
+  function remainingWeight(rows) {
+    return rows.filter((r) => r.earned === null).reduce((sum, r) => sum + r.weight, 0);
+  }
+
+  function neededScore(rows, target) {
+    const remaining = remainingWeight(rows);
+    if (remaining <= 0) return null;
+    return ((target - pointsLockedIn(rows)) * 100) / remaining;
+  }
+
+  function verdictFor(rows, target) {
+    const required = neededScore(rows, target);
+    if (required === null) return "Everything is graded, so this is your final result.";
+    if (required <= 0) return "Already secured, even with a zero on everything left.";
+    if (required > 100) return "Not reachable with the remaining work alone.";
+    return `You need ${required.toFixed(1)} percent on average across what is left.`;
+  }
+
+  let gradeRows = null;
+  let targetGrade = 90;
+
+  function loadGrades() {
+    const panel = document.getElementById("syllabusai-grades");
+    const summary = cached.summary;
+    const grading = (summary && summary.grading) || [];
+
+    if (grading.length === 0) {
+      panel.textContent =
+        "No grading breakdown was found in this syllabus, so there is nothing to work from here.";
+      return;
+    }
+
+    if (gradeRows === null) {
+      gradeRows = grading.map((c) => ({
+        name: c.name,
+        weight: c.weight_percent,
+        earned: null,
+      }));
+    }
+
+    renderGrades(panel);
+  }
+
+  function renderGrades(panel) {
+    panel.textContent = "";
+    panel.appendChild(sectionTitle("What you have scored"));
+
+    const total = gradeRows.reduce((sum, r) => sum + r.weight, 0);
+    if (Math.abs(total - 100) > 0.5) {
+      // Worth saying out loud: the weights came out of prose, and if they do not
+      // add up the answers below are built on a shaky reading.
+      const warning = document.createElement("p");
+      warning.className = "syllabusai-grades-warning";
+      warning.textContent = `These weights add up to ${total.toFixed(
+        1
+      )} percent, not 100, so treat the numbers below as rough.`;
+      panel.appendChild(warning);
+    }
+
+    gradeRows.forEach((row, index) => {
+      const line = document.createElement("label");
+      line.className = "syllabusai-grade-row";
+
+      const label = document.createElement("span");
+      label.className = "syllabusai-grade-name";
+      label.textContent = `${row.name} (${row.weight} percent)`;
+
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "0";
+      input.max = "150";
+      input.step = "0.1";
+      input.placeholder = "not graded";
+      input.value = row.earned === null ? "" : row.earned;
+      input.addEventListener("input", () => {
+        const raw = input.value.trim();
+        gradeRows[index].earned = raw === "" ? null : parseFloat(raw);
+        renderVerdict();
+      });
+
+      line.appendChild(label);
+      line.appendChild(input);
+      panel.appendChild(line);
+    });
+
+    const targetLine = document.createElement("label");
+    targetLine.className = "syllabusai-grade-row syllabusai-grade-target";
+
+    const targetLabel = document.createElement("span");
+    targetLabel.className = "syllabusai-grade-name";
+    targetLabel.textContent = "Grade you want";
+
+    const targetInput = document.createElement("input");
+    targetInput.type = "number";
+    targetInput.min = "0";
+    targetInput.max = "150";
+    targetInput.step = "1";
+    targetInput.value = targetGrade;
+    targetInput.addEventListener("input", () => {
+      const parsed = parseFloat(targetInput.value);
+      targetGrade = isNaN(parsed) ? 0 : parsed;
+      renderVerdict();
+    });
+
+    targetLine.appendChild(targetLabel);
+    targetLine.appendChild(targetInput);
+    panel.appendChild(targetLine);
+
+    const result = document.createElement("div");
+    result.id = "syllabusai-grade-result";
+    result.className = "syllabusai-grade-result";
+    panel.appendChild(result);
+
+    renderVerdict();
+  }
+
+  function renderVerdict() {
+    const result = document.getElementById("syllabusai-grade-result");
+    if (!result) return;
+
+    result.textContent = "";
+
+    const now = currentGrade(gradeRows);
+    const lines = [
+      ["Where you stand", now === null ? "Nothing graded yet" : `${now.toFixed(1)} percent`],
+      ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} of 100 points`],
+      ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`],
+    ];
+
+    lines.forEach(([label, value]) => {
+      const line = document.createElement("p");
+      line.className = "syllabusai-fact";
+      const strong = document.createElement("strong");
+      strong.textContent = label + ": ";
+      line.appendChild(strong);
+      line.appendChild(document.createTextNode(value));
+      result.appendChild(line);
+    });
+
+    const verdict = document.createElement("p");
+    verdict.className = "syllabusai-grade-verdict";
+    verdict.textContent = verdictFor(gradeRows, targetGrade);
+    result.appendChild(verdict);
   }
 
   function togglePanel() {
@@ -339,48 +603,81 @@
 
   async function ingestCurrentCourse() {
     isIngesting = true;
-    setStatus("loading", "Checking backend...");
+    setStatus("loading", "Reading your syllabus...");
 
-    const health = await apiHealthCheck();
-    if (!health.success) {
-      // The most common first run problem, so say what to do about it.
+    let syllabusText;
+    try {
+      syllabusText = await fetchSyllabus(courseId);
+    } catch (err) {
+      setStatus("error", "Could not read the syllabus from this page.");
+      showRetry();
+      isIngesting = false;
+      return;
+    }
+
+    if (!syllabusText) {
       setStatus(
         "error",
-        "Cannot reach the SyllabusAI server. Start it, then use Refresh below."
+        "This course has no syllabus page yet. Ask your professor, or try again once it is posted."
       );
       showRetry();
       isIngesting = false;
       return;
     }
 
-    setStatus("loading", "Fetching syllabus from Canvas...");
+    setStatus("loading", "Making sense of it...");
 
-    try {
-      const syllabusText = await fetchSyllabus(courseId);
-      if (!syllabusText) {
-        setStatus("error", "No syllabus content found for this course.");
-        isIngesting = false;
-        return;
-      }
+    const result = await apiIngest(
+      courseId,
+      courseName,
+      syllabusText,
+      cached.assignments,
+      // Facts from an earlier visit, so rebuilding a forgotten course is free.
+      cached.summary
+    );
 
-      setStatus("loading", "Processing syllabus...");
+    if (result.success) {
+      isIngested = true;
+      saveCache({
+        syllabusText,
+        courseName,
+        summary: result.data.summary || cached.summary || null,
+      });
+      factsLoaded = false;
 
-      const result = await apiIngest(courseId, courseName, syllabusText);
-      if (result.success) {
-        isIngested = true;
-        chrome.storage.local.set({ [`ingested_${courseId}`]: true });
+      if (result.data.extraction === "deferred_budget") {
+        setStatus(
+          "success",
+          "Ready for questions. The dates and grading table will fill in tomorrow."
+        );
+      } else {
         setStatus("success", "Ready. Ask anything about this course.");
         setTimeout(() => setStatus("hidden", ""), 3000);
-      } else {
-        setStatus("error", result.error || "Could not process this syllabus.");
-        showRetry();
       }
-    } catch (err) {
-      setStatus("error", "Could not read the syllabus from this page.");
+    } else if (result.code === "install_quota" || result.code === "global_budget") {
+      applyQuotaBlock(result);
+    } else {
+      setStatus("error", result.error || "Could not process this syllabus.");
       showRetry();
     }
 
     isIngesting = false;
+  }
+
+  // Running out for the day is a designed state, not a failure. Chat is the only
+  // thing that costs anything, so the facts and the grade calculator stay usable
+  // and the message says so.
+  function applyQuotaBlock(failure) {
+    quotaBlock = failure;
+    setStatus("notice", failure.error || "That is everything for today.");
+
+    const input = document.getElementById("syllabusai-text");
+    const send = document.getElementById("syllabusai-send");
+    if (input) {
+      input.disabled = true;
+      input.placeholder = "Questions are back tomorrow";
+    }
+    if (send) send.disabled = true;
   }
 
   async function handleSubmit(e) {
@@ -426,6 +723,14 @@
         scrollToBottom();
       }
     } catch (err) {
+      if (err.code === "install_quota" || err.code === "global_budget") {
+        removeTyping(typingId);
+        if (bubble) bubble.el.remove();
+        renderMessage("assistant", err.message);
+        applyQuotaBlock({ code: err.code, error: err.message });
+        return;
+      }
+
       // Streaming unavailable, fall back to the single-response endpoint.
       const result = await apiChat(courseId, question, sessionId);
       removeTyping(typingId);
@@ -433,6 +738,12 @@
 
       if (result.success) {
         renderMessage("assistant", result.data.answer, result.data.sources);
+      } else if (
+        result.code === "install_quota" ||
+        result.code === "global_budget"
+      ) {
+        renderMessage("assistant", result.error);
+        applyQuotaBlock(result);
       } else {
         renderMessage(
           "assistant",
@@ -561,7 +872,10 @@
     if (isIngesting) return;
     isIngested = false;
     factsLoaded = false;
-    chrome.storage.local.remove(`ingested_${courseId}`);
+    gradeRows = null;
+    // The stored summary is dropped too, so a refresh actually re-reads the
+    // syllabus rather than handing the old facts straight back to the server.
+    cached = { ...cached, summary: null };
     await ingestCurrentCourse();
   }
 
@@ -572,5 +886,8 @@
   }
 
   // --- Initialize ---
-  createWidget();
+  //
+  // The cache is read before the widget exists, so a course this browser has
+  // seen before opens straight into a usable panel rather than re-scraping.
+  loadCache().then(createWidget);
 })();

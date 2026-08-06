@@ -16,27 +16,43 @@
       </div>
     </div>
 
-    <div class="settings-section">
-      <label for="backend-url">Backend URL</label>
-      <div class="input-row">
-        <input type="text" id="backend-url" placeholder="http://localhost:8000" />
-        <button id="save-btn">Save</button>
-      </div>
-    </div>
-
     <div class="help-section">
-      <p><strong>If the backend is not running:</strong></p>
-      <ol>
-        <li>Start it: <code>uvicorn src.api:app</code></li>
-        <li>Open a Canvas course page and refresh</li>
-      </ol>
       <p class="help-note">
-        The server answers with a local model through Ollama, or with any
-        OpenAI compatible API. Either way your syllabus goes only to the address
-        above.
-        <a href="https://github.com/SamiSalah221/syllabus-ai#quick-start" target="_blank">Setup guide</a>
+        Open any Canvas course and click the SyllabusAI button in the corner.
+        There is nothing to set up and nothing to pay for.
+      </p>
+      <p class="help-note">
+        It runs on a free plan shared by everyone using it, so there is a limit
+        on how many questions a day it can answer. Your syllabus and your grades
+        are kept in this browser, not on the server.
+        <a href="https://github.com/SamiSalah221/syllabus-ai" target="_blank">How it works</a>
       </p>
     </div>
+
+    <details class="advanced-section">
+      <summary>Advanced</summary>
+
+      <label for="llm-key">Your own Groq API key (optional)</label>
+      <p class="field-note">
+        Adding one means your questions run on your own free quota instead of the
+        shared one, so the daily limit stops applying to you. It is stored in
+        this browser and sent with your questions, never saved on the server.
+      </p>
+      <div class="input-row">
+        <input type="password" id="llm-key" placeholder="gsk_..." autocomplete="off" />
+        <button id="save-key-btn">Save</button>
+      </div>
+
+      <label for="backend-url">Server</label>
+      <p class="field-note">
+        Only change this if you are running SyllabusAI yourself.
+      </p>
+      <div class="input-row">
+        <input type="text" id="backend-url" placeholder="https://..." />
+        <button id="save-btn">Save</button>
+      </div>
+      <button id="reset-btn" class="link-btn">Use the free server again</button>
+    </details>
   </div>
 
   <script src="popup.js"></script>

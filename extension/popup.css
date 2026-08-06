@@ -51,15 +51,45 @@ h1 {
   background: #a94442;
 }
 
-.settings-section {
-  margin-bottom: 14px;
+/* Settings nobody needs on the happy path, folded away so the popup reads as
+   "it already works" rather than "configure me first". */
+.advanced-section {
+  border-top: 1px solid #eee;
+  margin-top: 12px;
+  padding-top: 10px;
 }
 
-.settings-section label {
+.advanced-section summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 12px;
+  color: #666;
+}
+
+.advanced-section label {
   display: block;
   font-weight: 600;
-  margin-bottom: 4px;
+  margin: 12px 0 2px;
   font-size: 12px;
+}
+
+.field-note {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #777;
+}
+
+.link-btn {
+  margin-top: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #0374b5;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .input-row {

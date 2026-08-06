@@ -1,71 +1,148 @@
-const DEFAULT_BACKEND_URL = "http://localhost:8000";
+// The hosted server, so the extension works the moment it is installed. No
+// account, no API key, no local backend. The popup can point somewhere else for
+// anyone running their own.
+const DEFAULT_BACKEND_URL =
+  "https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io";
 
-async function getBackendUrl() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(["backendUrl"], (result) => {
-      resolve(result.backendUrl || DEFAULT_BACKEND_URL);
-    });
-  });
+// A random id generated once per browser profile. It is what keeps one student's
+// syllabus separate from another's, since course ids repeat across schools. It
+// is not an account: nothing about a person is derived from it or attached to it.
+async function getInstallId() {
+  const stored = await chrome.storage.local.get(["installId"]);
+  if (stored.installId) return stored.installId;
+
+  const installId = crypto.randomUUID();
+  await chrome.storage.local.set({ installId });
+  return installId;
 }
 
-async function apiRequest(endpoint, method, body) {
-  const backendUrl = await getBackendUrl();
-  const url = `${backendUrl}${endpoint}`;
+chrome.runtime.onInstalled.addListener(() => {
+  getInstallId();
+});
+
+async function getSettings() {
+  const stored = await chrome.storage.local.get(["backendUrl", "llmKey"]);
+  return {
+    backendUrl: stored.backendUrl || DEFAULT_BACKEND_URL,
+    llmKey: stored.llmKey || "",
+  };
+}
+
+async function buildHeaders(canvasHost) {
+  const { llmKey } = await getSettings();
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Install-Id": await getInstallId(),
+  };
+  if (canvasHost) headers["X-Canvas-Host"] = canvasHost;
+  // Optional, and only ever sent, never stored anywhere but this browser.
+  if (llmKey) headers["X-LLM-Key"] = llmKey;
+  return headers;
+}
+
+// The server answers a quota refusal and a missing course with a code rather
+// than prose, because the widget reacts to them differently: one is shown to the
+// student, the other is repaired without them noticing.
+function readError(status, payload) {
+  const detail = payload && payload.detail;
+  if (detail && typeof detail === "object" && detail.code) {
+    return { code: detail.code, error: detail.detail, retryAt: detail.retry_at };
+  }
+  return { code: `http_${status}`, error: (detail || `HTTP ${status}`).toString() };
+}
+
+const OFFLINE_MESSAGE =
+  "SyllabusAI cannot be reached right now. Check your connection and try again.";
+
+async function apiRequest(endpoint, method, body, canvasHost) {
+  const { backendUrl } = await getSettings();
 
   try {
-    const options = {
-      method,
-      headers: { "Content-Type": "application/json" },
-    };
-    if (body) {
-      options.body = JSON.stringify(body);
-    }
+    const options = { method, headers: await buildHeaders(canvasHost) };
+    if (body) options.body = JSON.stringify(body);
 
-    const response = await fetch(url, options);
+    const response = await fetch(`${backendUrl}${endpoint}`, options);
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      return {
-        success: false,
-        error: errorData.detail || `HTTP ${response.status}`,
-      };
+      const payload = await response.json().catch(() => ({}));
+      return { success: false, ...readError(response.status, payload) };
     }
 
-    const data = await response.json();
-    return { success: true, data };
+    return { success: true, data: await response.json() };
   } catch (err) {
-    return {
-      success: false,
-      error: err.message.includes("fetch")
-        ? "Backend is not running. Start the SyllabusAI server."
-        : err.message,
-    };
+    return { success: false, code: "offline", error: OFFLINE_MESSAGE };
   }
 }
 
-// Streaming chat over a long-lived port. The content script opens a port per
-// question; we forward sources, then each token, then a done signal. Any failure
-// is reported over the same port so the caller can fall back to /chat.
-async function streamChat(port, message) {
-  const backendUrl = await getBackendUrl();
+function ingestBody(message) {
+  return {
+    course_id: parseInt(message.courseId, 10),
+    course_name: message.courseName,
+    syllabus_text: message.syllabusText,
+    assignments: message.assignments || [],
+    // Facts this server extracted on an earlier visit. Handing them back means
+    // rebuilding a course the server has forgotten costs no model call at all.
+    summary: message.summary || null,
+  };
+}
 
-  try {
-    const response = await fetch(`${backendUrl}/chat/stream`, {
+// The hosted server scales to zero and loses its index, which is normal rather
+// than exceptional. When it says a course is unknown, rebuild it from what this
+// browser already has and ask again. The student sees a slightly slower answer
+// and nothing else.
+async function withReingest(message, attempt) {
+  const first = await attempt();
+  if (first.success || first.code !== "no_course_data") return first;
+  if (!message.syllabusText) return first;
+
+  const rebuilt = await apiRequest(
+    "/ingest/text",
+    "POST",
+    ingestBody(message),
+    message.canvasHost
+  );
+  if (!rebuilt.success) return first;
+
+  return attempt();
+}
+
+async function streamChat(port, message) {
+  const { backendUrl } = await getSettings();
+
+  const open = async () =>
+    fetch(`${backendUrl}/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await buildHeaders(message.canvasHost),
       body: JSON.stringify({
         question: message.question,
-        course_id: message.courseId,
+        course_id: parseInt(message.courseId, 10),
         session_id: message.sessionId,
       }),
     });
 
+  try {
+    let response = await open();
+
+    if (response.status === 404 && message.syllabusText) {
+      const payload = await response.json().catch(() => ({}));
+      const failure = readError(404, payload);
+      if (failure.code === "no_course_data") {
+        const rebuilt = await apiRequest(
+          "/ingest/text",
+          "POST",
+          ingestBody(message),
+          message.canvasHost
+        );
+        if (rebuilt.success) {
+          port.postMessage({ type: "reingested", summary: rebuilt.data.summary });
+          response = await open();
+        }
+      }
+    }
+
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      port.postMessage({
-        type: "error",
-        error: errorData.detail || `HTTP ${response.status}`,
-      });
+      const payload = await response.json().catch(() => ({}));
+      port.postMessage({ type: "error", ...readError(response.status, payload) });
       return;
     }
 
@@ -103,12 +180,30 @@ async function streamChat(port, message) {
 
     port.postMessage({ type: "done" });
   } catch (err) {
-    port.postMessage({
-      type: "error",
-      error: err.message.includes("fetch")
-        ? "Backend is not running. Start the SyllabusAI server."
-        : err.message,
-    });
+    port.postMessage({ type: "error", code: "offline", error: OFFLINE_MESSAGE });
+  }
+}
+
+// The calendar has to be fetched rather than linked. A plain download link
+// carries no headers, so the server would look in the shared namespace and find
+// nothing. The file comes back as text and the page turns it into a download.
+async function fetchCalendar(message) {
+  const { backendUrl } = await getSettings();
+
+  try {
+    const response = await fetch(
+      `${backendUrl}/courses/${message.courseId}/deadlines.ics`,
+      { headers: await buildHeaders(message.canvasHost) }
+    );
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      return { success: false, ...readError(response.status, payload) };
+    }
+
+    return { success: true, ics: await response.text() };
+  } catch (err) {
+    return { success: false, code: "offline", error: OFFLINE_MESSAGE };
   }
 }
 
@@ -123,35 +218,40 @@ chrome.runtime.onConnect.addListener((port) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "CHAT") {
-    apiRequest("/chat", "POST", {
-      question: message.question,
-      course_id: message.courseId,
-      session_id: message.sessionId,
-    }).then(sendResponse);
+    withReingest(message, () =>
+      apiRequest(
+        "/chat",
+        "POST",
+        {
+          question: message.question,
+          course_id: parseInt(message.courseId, 10),
+          session_id: message.sessionId,
+        },
+        message.canvasHost
+      )
+    ).then(sendResponse);
     return true; // Keep message channel open for async response
   }
 
   if (message.type === "INGEST") {
-    apiRequest("/ingest/text", "POST", {
-      course_id: message.courseId,
-      course_name: message.courseName,
-      syllabus_text: message.syllabusText,
-    }).then(sendResponse);
+    apiRequest("/ingest/text", "POST", ingestBody(message), message.canvasHost).then(
+      sendResponse
+    );
     return true;
   }
 
   if (message.type === "SUMMARY") {
-    apiRequest(`/courses/${message.courseId}/summary`, "GET").then(sendResponse);
+    apiRequest(
+      `/courses/${message.courseId}/summary`,
+      "GET",
+      null,
+      message.canvasHost
+    ).then(sendResponse);
     return true;
   }
 
-  if (message.type === "CALENDAR_URL") {
-    getBackendUrl().then((backendUrl) => {
-      sendResponse({
-        success: true,
-        url: `${backendUrl}/courses/${message.courseId}/deadlines.ics`,
-      });
-    });
+  if (message.type === "CALENDAR_FILE") {
+    fetchCalendar(message).then(sendResponse);
     return true;
   }
 

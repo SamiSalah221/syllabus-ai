@@ -143,6 +143,12 @@
   color: #a94442;
 }
 
+/* Out of questions for the day is not a failure, so it does not look like one. */
+.syllabusai-status-notice {
+  background: #fdf3d8;
+  color: #7a5c12;
+}
+
 /* --- Messages Area --- */
 
 #syllabusai-messages {
@@ -384,11 +390,16 @@
   padding: 6px 10px;
   background: #0374b5;
   color: #fff;
+  border: none;
   border-radius: 6px;
   text-decoration: none;
   font-weight: 600;
   font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
 }
+
+.syllabusai-calendar-link:disabled { opacity: 0.6; cursor: default; }
 
 .syllabusai-calendar-link:hover { background: #025e93; color: #fff; }
 
@@ -405,3 +416,87 @@
 }
 
 .syllabusai-retry:hover { background: rgba(0, 0, 0, 0.06); }
+
+/* Switching tabs. This needs saying explicitly: the only other rule for
+   syllabusai-hidden is the panel's open and close animation, which fades rather
+   than removes, so without this the panes all stacked on top of each other and
+   every tab showed the chat as well. Scoped by id so it beats the layout rules
+   on the panes themselves. */
+#syllabusai-messages.syllabusai-hidden,
+#syllabusai-facts.syllabusai-hidden,
+#syllabusai-grades.syllabusai-hidden,
+#syllabusai-input.syllabusai-hidden {
+  display: none;
+}
+
+/* --- Grade calculator --- */
+
+#syllabusai-grades {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #374151;
+}
+
+.syllabusai-grade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.syllabusai-grade-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.syllabusai-grade-row input {
+  width: 84px;
+  flex: none;
+  padding: 5px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  color: inherit;
+  background: #fff;
+}
+
+.syllabusai-grade-row input:focus {
+  outline: none;
+  border-color: #0374b5;
+}
+
+.syllabusai-grade-target {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+  font-weight: 600;
+}
+
+.syllabusai-grade-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #f3f4f6;
+  border-radius: 8px;
+}
+
+.syllabusai-grade-verdict {
+  margin: 10px 0 0;
+  font-weight: 700;
+  color: #111827;
+}
+
+.syllabusai-grades-warning {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: #fdf3d8;
+  color: #7a5c12;
+  border-radius: 6px;
+}
