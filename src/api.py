@@ -37,6 +37,7 @@ from src.retrieval import RetrievedChunk, has_course_data
 from src.tenancy import (
     TenantContext,
     TenantWriteDenied,
+    is_demo_course,
     read_tenant,
     resolve_tenant,
     write_tenant,
@@ -183,6 +184,19 @@ def _writable_tenant(context: TenantContext, course_id: int) -> str:
         return write_tenant(context, course_id)
     except TenantWriteDenied as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+def reading_tenant(context: TenantContext, course_id: int) -> str:
+    """Where to read a course from, preferring the caller's own copy.
+
+    Only differs from the plain rule inside the demo id band, where a student
+    whose real course happens to share an id with a bundled sample should see
+    their own syllabus rather than a stranger's.
+    """
+    if context.is_default or not is_demo_course(course_id):
+        return read_tenant(context, course_id)
+
+    return read_tenant(context, course_id, has_course_data(course_id, context.key))
 
 
 def caller_key(request: Request, context: TenantContext) -> str:
@@ -445,7 +459,7 @@ def _require_course_data(course_id: int, tenant: str) -> None:
 @app.get("/courses/{course_id}/summary")
 def course_summary(course_id: int, context: TenantContext = Depends(tenant_context)):
     """Structured facts extracted from a syllabus at ingestion time."""
-    summary = load_summary(course_id, read_tenant(context, course_id))
+    summary = load_summary(course_id, reading_tenant(context, course_id))
     if summary is None:
         raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
     return summary
@@ -454,7 +468,7 @@ def course_summary(course_id: int, context: TenantContext = Depends(tenant_conte
 @app.get("/courses/{course_id}/deadlines.ics")
 def course_deadlines(course_id: int, context: TenantContext = Depends(tenant_context)):
     """Every extracted date as a calendar file."""
-    summary = load_summary(course_id, read_tenant(context, course_id))
+    summary = load_summary(course_id, reading_tenant(context, course_id))
     if summary is None:
         raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
     if not summary.key_dates:
@@ -478,7 +492,7 @@ def chat(
     context: TenantContext = Depends(tenant_context),
     provider: LLMProvider | None = Depends(byo_provider),
 ):
-    tenant = read_tenant(context, body.course_id)
+    tenant = reading_tenant(context, body.course_id)
     _require_course_data(body.course_id, tenant)
     _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
 
@@ -523,7 +537,7 @@ def chat_stream(
     a normal HTTP error. Once tokens are flowing the status is already sent, so a
     mid-stream failure is reported as an error event instead.
     """
-    tenant = read_tenant(context, body.course_id)
+    tenant = reading_tenant(context, body.course_id)
     _require_course_data(body.course_id, tenant)
     _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
 

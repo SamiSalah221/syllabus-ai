@@ -25,7 +25,12 @@ import threading
 import time
 from dataclasses import dataclass
 
-from src.config import DEMO_COURSE_BASE, HOSTED_MODE, MAX_TENANT_COLLECTIONS
+from src.config import (
+    DEMO_COURSE_BASE,
+    DEMO_COURSE_SPAN,
+    HOSTED_MODE,
+    MAX_TENANT_COLLECTIONS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +67,13 @@ DEFAULT_CONTEXT = TenantContext(key=DEFAULT_TENANT)
 
 
 def is_demo_course(course_id: int) -> bool:
-    """Whether this id belongs to a syllabus that ships with the project."""
-    return course_id >= DEMO_COURSE_BASE
+    """Whether this id belongs to a syllabus that ships with the project.
+
+    A narrow band, not everything above the base. Course ids at a large
+    university reach six and seven digits, so "anything from 800000 up" would
+    have refused real courses outright.
+    """
+    return DEMO_COURSE_BASE <= course_id < DEMO_COURSE_BASE + DEMO_COURSE_SPAN
 
 
 def valid_install_id(install_id: str | None) -> bool:
@@ -105,13 +115,17 @@ def resolve_tenant(install_id: str | None, canvas_host: str | None) -> TenantCon
     )
 
 
-def read_tenant(context: TenantContext, course_id: int) -> str:
+def read_tenant(
+    context: TenantContext, course_id: int, tenant_has_own: bool = False
+) -> str:
     """The namespace a course should be read from.
 
-    Demo courses always come from the shared namespace, so every visitor sees
-    the same preloaded syllabi no matter what install id they carry.
+    Demo courses come from the shared namespace, so every visitor sees the same
+    preloaded syllabi whatever install id they carry. The exception is a student
+    whose own course id collides with one of them: their syllabus wins, because
+    it is the one they are looking at.
     """
-    if is_demo_course(course_id):
+    if is_demo_course(course_id) and not tenant_has_own:
         return DEFAULT_TENANT
     return context.key
 
@@ -119,16 +133,15 @@ def read_tenant(context: TenantContext, course_id: int) -> str:
 def write_tenant(context: TenantContext, course_id: int) -> str:
     """The namespace a course should be written to, or an error explaining why not.
 
-    Two things are refused: overwriting a bundled demo course, and ingesting
-    into the shared namespace on a hosted deployment, which is what a request
-    with no install id would otherwise do.
-    """
-    if is_demo_course(course_id):
-        raise TenantWriteDenied(
-            "Course ids from 800000 up belong to the bundled sample syllabi and "
-            "cannot be overwritten."
-        )
+    Only one thing is refused: ingesting into the shared namespace on a hosted
+    deployment, which is what a request with no install id would otherwise do.
 
+    Nothing is refused on the basis of the course id. It used to be, and that was
+    a mistake: a student whose real course happens to fall in the demo band was
+    told their own syllabus could not be ingested. The bundled courses do not
+    need that protection anyway, because a write from an install lands in that
+    install's own namespace and cannot reach the shared one.
+    """
     if HOSTED_MODE and context.is_default:
         raise TenantWriteDenied(
             "This server needs an install id to keep your syllabus separate from "

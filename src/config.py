@@ -76,10 +76,17 @@ API_PORT = 8000
 MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "2000"))
 MAX_SYLLABUS_CHARS = int(os.getenv("MAX_SYLLABUS_CHARS", "200000"))
 
-# Course ids for the syllabi that ship with the project, well outside anything a
-# real Canvas course would use. They are reserved: a real user can never write to
-# one, and reads of them always come from the shared namespace.
+# Course ids for the syllabi that ship with the project.
+#
+# The band is narrow on purpose. It used to be "anything from 800000 up", which
+# was wrong in a way that would have locked real students out: Canvas course ids
+# at a large university run to six and seven digits, so a real course can easily
+# sit above 800000, and treating the whole range as reserved meant refusing it.
+# Only the handful of ids actually used by the bundled syllabi are special, and
+# even inside the band a student's own course wins over the demo (see
+# src/tenancy.py).
 DEMO_COURSE_BASE = 800_000
+DEMO_COURSE_SPAN = 100
 
 # Deployment modes. The two flags are independent and the hosted deployment sets
 # both:

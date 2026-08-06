@@ -237,10 +237,34 @@ def test_a_malformed_install_id_is_treated_as_no_install_id(hosted):
     assert response.status_code == 403
 
 
-def test_bundled_demo_courses_cannot_be_overwritten(hosted):
-    response = ingest(hosted, INSTALL_A, 800_000, "Replacement text")
+def test_ingesting_a_demo_id_cannot_reach_the_bundled_course(hosted):
+    """A real course can share an id with a sample, so this must be allowed. What
+    protects the sample is that the write goes to the caller's own namespace."""
+    import src.store
+    import src.tenancy
 
-    assert response.status_code == 403
+    with patch("src.ingestion._summarize", return_value=None):
+        response = ingest(hosted, INSTALL_A, 800_000, SYLLABUS_A)
+
+    assert response.status_code == 200
+
+    tenant = src.tenancy.tenant_key(INSTALL_A, "canvas.asu.edu")
+    from src.retrieval import has_course_data
+
+    assert has_course_data(800_000, tenant)
+    # The shared namespace, where the bundled course lives, is untouched.
+    assert not has_course_data(800_000, src.tenancy.DEFAULT_TENANT)
+
+    src.store.reset_stores()
+
+
+def test_a_real_course_above_the_demo_band_is_not_refused(hosted):
+    """Canvas ids run to six and seven digits, so 881003 is an ordinary course."""
+    with patch("src.ingestion._summarize", return_value=None):
+        response = ingest(hosted, INSTALL_A, 881_003, SYLLABUS_A)
+
+    assert response.status_code == 200
+    assert response.json()["chunks_created"] > 0
 
 
 def test_canvas_token_ingestion_stays_closed_on_a_hosted_server(hosted):

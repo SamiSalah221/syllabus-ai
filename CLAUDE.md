@@ -40,6 +40,19 @@ their own namespace, with quotas". Production sets **both**: the demo has to kee
 working for recruiters while real students use their own courses. Local development
 sets neither and behaves exactly as it did before any of this existed.
 
+**The demo id band is narrow, and that matters (fixed 2026-08-05).** `is_demo_course`
+originally returned true for anything at or above 800000, and both the read
+redirect and a write refusal hung off it. Canvas course ids at a large university
+reach six and seven digits, so that quietly meant: any student whose course id
+happened to be 800000 or higher was told their own syllabus could not be ingested,
+forever. Found by a live 403 after deploying, on course id 881003.
+
+Two changes. The band is now 800000 to 800099, only the ids the bundled syllabi
+actually use. And writes are no longer refused by id at all, because they never
+needed to be: a write from an install lands in that install's namespace and cannot
+reach the shared one. Inside the band, a caller that has their own copy reads
+theirs rather than the sample (`reading_tenant` in `src/api.py`).
+
 **Tenancy is an anonymous install id, not an account.** The extension generates a
 UUID once into `chrome.storage.local` and sends it as `X-Install-Id`, along with
 `X-Canvas-Host`. The server hashes the pair into 16 hex characters and namespaces the

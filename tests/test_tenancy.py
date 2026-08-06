@@ -79,7 +79,7 @@ def test_resolve_tenant_falls_back_to_shared_without_a_usable_id():
         assert resolve_tenant("garbage", "canvas.asu.edu").is_default
 
 
-def test_demo_courses_always_read_from_the_shared_namespace():
+def test_demo_courses_read_from_the_shared_namespace():
     tenant = TenantContext(key="abc123def456", install_id=INSTALL_A)
 
     assert is_demo_course(800_000)
@@ -88,11 +88,32 @@ def test_demo_courses_always_read_from_the_shared_namespace():
     assert read_tenant(tenant, 12345) == "abc123def456"
 
 
-def test_demo_courses_cannot_be_overwritten():
+def test_the_reserved_band_is_narrow_enough_not_to_catch_real_courses():
+    """Course ids at a large university reach six and seven digits. Reserving
+    everything above 800000 locked real students out of their own course."""
+    assert is_demo_course(800_000)
+    assert is_demo_course(800_004)
+    assert not is_demo_course(800_100)
+    assert not is_demo_course(881_003)
+    assert not is_demo_course(1_234_567)
+
+
+def test_a_student_whose_course_id_collides_still_sees_their_own():
     tenant = TenantContext(key="abc123def456", install_id=INSTALL_A)
 
-    with pytest.raises(TenantWriteDenied):
-        write_tenant(tenant, 800_000)
+    # Nothing of their own, so they get the bundled sample.
+    assert read_tenant(tenant, 800_001, tenant_has_own=False) == DEFAULT_TENANT
+    # Their own syllabus wins, because it is the one they are looking at.
+    assert read_tenant(tenant, 800_001, tenant_has_own=True) == "abc123def456"
+
+
+def test_writing_a_demo_id_goes_to_the_callers_own_namespace():
+    """The bundled courses do not need a refusal to be safe: a write from an
+    install lands in that install's namespace and cannot reach the shared one."""
+    tenant = TenantContext(key="abc123def456", install_id=INSTALL_A)
+
+    with patch("src.tenancy.HOSTED_MODE", True):
+        assert write_tenant(tenant, 800_000) == "abc123def456"
 
 
 def test_hosted_mode_refuses_writes_without_an_install_id():
