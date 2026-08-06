@@ -234,25 +234,63 @@
   // A syllabus page that is nearly empty but links a file almost always means
   // the real syllabus is a PDF the instructor uploaded. Common enough that not
   // handling it would leave a lot of courses unusable.
-  const THIN_SYLLABUS_CHARS = 200;
+  // How little text on the syllabus page means the real syllabus is elsewhere.
+  // This was 200, which is less than the "please see the attached syllabus for
+  // grading and policies, email me with questions" paragraph a lot of
+  // instructors write above the link, so the file was never even looked for.
+  const THIN_SYLLABUS_CHARS = 600;
 
-  function findSyllabusPdfLink(doc) {
+  function findSyllabusPdfLink(doc, courseId) {
     const links = [...doc.querySelectorAll("a[href]")];
+
     const candidate = links.find((a) => {
       const href = a.getAttribute("href") || "";
       const label = (a.textContent || "").toLowerCase();
+      const title = (a.getAttribute("title") || "").toLowerCase();
       const looksLikeFile = /\/files\/\d+/.test(href) || /\.pdf(\?|$)/i.test(href);
-      return looksLikeFile && (/\.pdf/i.test(href) || label.includes("syllabus"));
+      const namedSyllabus =
+        label.includes("syllabus") || title.includes("syllabus") || /syllab/i.test(href);
+      return looksLikeFile && (/\.pdf/i.test(href) || /\.pdf/i.test(label) || namedSyllabus);
     });
 
-    return candidate ? new URL(candidate.getAttribute("href"), location.origin).href : null;
+    if (!candidate) return null;
+    return toDownloadUrl(candidate.getAttribute("href"), courseId);
+  }
+
+  // A Canvas file link goes to a preview page, not to the file. Following it
+  // returns HTML, which pypdf then refuses, and the whole thing reads as "cannot
+  // read the syllabus". The bytes live at the download endpoint, and
+  // download_frd is what makes Canvas send the file rather than another redirect
+  // to the preview.
+  function toDownloadUrl(href, courseId) {
+    const url = new URL(href, location.origin);
+    const fileId = (url.pathname.match(/\/files\/(\d+)/) || [])[1];
+
+    if (!fileId) return url.href;
+
+    return new URL(
+      `/courses/${courseId}/files/${fileId}/download?download_frd=1`,
+      location.origin
+    ).href;
   }
 
   async function fetchPdfAsBase64(url) {
     const resp = await fetch(url, { credentials: "same-origin" });
     if (!resp.ok) throw new Error(`file returned ${resp.status}`);
 
+    const type = resp.headers.get("content-type") || "";
     const buffer = await resp.arrayBuffer();
+
+    // Canvas answers a preview URL with a page rather than a file, and sending
+    // that on would fail later as an unreadable PDF, which says nothing useful.
+    // Check the first bytes, since a proxy can get the content type wrong.
+    const header = new TextDecoder().decode(new Uint8Array(buffer, 0, 5));
+    if (header !== "%PDF-") {
+      throw new Error(
+        `that link gave back ${type.split(";")[0] || "something"} rather than a PDF`
+      );
+    }
+
     // Messages to the service worker are serialised as JSON, so the bytes have
     // to travel as text. Chunked to avoid blowing the argument limit on apply.
     const bytes = new Uint8Array(buffer);
@@ -988,6 +1026,7 @@
     let syllabusText;
     let assignments = [];
     let pdf = null;
+    let pdfProblem = null;
 
     try {
       const page = await fetchSyllabus(courseId);
@@ -995,10 +1034,17 @@
       assignments = await fetchAssignments(courseId, page.doc);
 
       if (syllabusText.length < THIN_SYLLABUS_CHARS) {
-        const pdfUrl = findSyllabusPdfLink(page.doc);
+        const pdfUrl = findSyllabusPdfLink(page.doc, courseId);
         if (pdfUrl) {
           setStatus("loading", "Reading the syllabus file...");
-          pdf = await fetchPdfAsBase64(pdfUrl);
+          try {
+            pdf = await fetchPdfAsBase64(pdfUrl);
+          } catch (err) {
+            // Whatever text the page did have is better than nothing, so a file
+            // that will not open degrades rather than failing the whole thing.
+            console.warn("[SyllabusAI] could not read the linked syllabus file", pdfUrl, err);
+            pdfProblem = err.message;
+          }
         }
       }
     } catch (err) {
@@ -1011,7 +1057,9 @@
     if (!syllabusText && !pdf) {
       setStatus(
         "error",
-        "This course has no syllabus page yet. Ask your professor, or try again once it is posted."
+        pdfProblem
+          ? `The syllabus is a file and it could not be opened: ${pdfProblem}`
+          : "This course has no syllabus page yet. Ask your professor, or try again once it is posted."
       );
       showRetry();
       isIngesting = false;
@@ -1045,10 +1093,15 @@
       });
       factsLoaded = false;
 
-      if (result.data.extraction === "deferred_budget") {
+      const deferred = (result.data.extraction || "").startsWith("deferred");
+      if (deferred) {
+        // Questions still work: indexing is free and only reading the dates and
+        // the grading table out of the syllabus costs anything.
         setStatus(
-          "success",
-          "Ready for questions. The dates and grading table will fill in tomorrow."
+          "notice",
+          result.data.extraction === "deferred_install_quota"
+            ? "Ready for questions. You have read a lot of syllabi today, so the dates and grading table for this one will have to wait until tomorrow."
+            : "Ready for questions. SyllabusAI is at its limit for today, so the dates and grading table for this one will fill in tomorrow."
         );
       } else {
         setStatus("success", "Ready. Ask anything about this course.");

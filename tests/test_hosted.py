@@ -371,11 +371,38 @@ def test_an_exhausted_budget_still_indexes_the_syllabus(hosted):
         provider.assert_not_called()
 
     assert response.status_code == 200
-    assert response.json()["extraction"] == "deferred_budget"
+    # Which limit was hit is reported, because "you have read a lot today" and
+    # "the whole service is out" need different things said to the student.
+    assert response.json()["extraction"] == "deferred_global_budget"
     assert response.json()["chunks_created"] > 0
 
     src.budget.budget.global_tokens = 10_000_000
     assert ask(hosted, INSTALL_A, course_id=444).status_code == 200
+
+
+def test_running_out_of_personal_ingests_is_reported_as_such(hosted):
+    """Not the same situation as the shared budget running dry, and saying so
+    matters: a student with six courses hit this on their own timetable."""
+    import src.budget
+
+    src.budget.budget.install_ingests = 1
+
+    with patch("src.ingestion._summarize", return_value=None):
+        first = ingest(hosted, INSTALL_A, 4101, SYLLABUS_A)
+        second = ingest(hosted, INSTALL_A, 4102, SYLLABUS_A)
+
+    assert first.json()["extraction"] == "extracted"
+    assert second.json()["extraction"] == "deferred_install_quota"
+    # The syllabus is still indexed either way, because embedding costs nothing.
+    assert second.json()["chunks_created"] > 0
+
+
+def test_the_daily_ingest_allowance_covers_a_real_timetable(hosted):
+    """Five or six courses plus a few re-reads. It was 4, which is fewer courses
+    than a student has."""
+    from src.config import INSTALL_DAILY_INGESTS
+
+    assert INSTALL_DAILY_INGESTS >= 12
 
 
 def test_metrics_reports_the_budget_and_how_many_installs_are_live(hosted):

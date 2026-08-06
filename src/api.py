@@ -250,7 +250,11 @@ def _extraction_allowed(caller: str, body: "IngestTextRequest") -> tuple[bool, s
     denial = budget.check_extraction(caller, estimate_tokens(body.syllabus_text))
     if denial is not None:
         logger.info(f"Extraction deferred for course {body.course_id}: {denial.code}")
-        return False, "deferred_budget"
+        # Which limit was hit changes what a client should say. Running out
+        # personally is a different situation from the whole service running dry,
+        # and telling someone to come back tomorrow when they have simply read a
+        # lot of syllabi today is misleading.
+        return False, f"deferred_{denial.code}"
 
     return True, "extracted"
 

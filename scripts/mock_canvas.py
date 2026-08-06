@@ -164,8 +164,14 @@ PDF_PAGE = """<!DOCTYPE html>
   </div>
   <h1>Course Syllabus</h1>
   <div id="course_syllabus" class="syllabus_content">
-    <p>See the attached file.</p>
-    <a href="/courses/{course}/files/4242/download">Syllabus.pdf</a>
+    <p>
+      Please see the attached syllabus for the full details of this course,
+      including the grading breakdown, the late work policy, the schedule of
+      topics, and how to reach me outside of class. Email me with any questions
+      and I am happy to help.
+    </p>
+    <a class="instructure_file_link" title="Syllabus.pdf"
+       href="/courses/{course}/files/4242?wrap=1">Syllabus.pdf</a>
   </div>
 </div>
 </body>
@@ -238,6 +244,16 @@ class Handler(BaseHTTPRequestHandler):
 
         if course == PDF_COURSE:
             if "files" in parts:
+                # Canvas answers a bare file URL with a preview page and only
+                # sends the bytes from the download endpoint. Getting this wrong
+                # is what made real PDF syllabi unreadable, so the mock is now
+                # unhelpful in the same way Canvas is.
+                if "download" not in parts:
+                    return self._send(
+                        "<!DOCTYPE html><html><body><h1>File preview</h1>"
+                        "<iframe src='/courses/999/files/4242/download'></iframe>"
+                        "</body></html>"
+                    )
                 text = (SYLLABI_DIR / "cse360_software_engineering.txt").read_text(
                     encoding="utf-8"
                 )

@@ -117,7 +117,13 @@ MAX_TENANT_COLLECTIONS = int(os.getenv("MAX_TENANT_COLLECTIONS", "300"))
 # just mean the key dies at noon instead of degrading politely.
 GLOBAL_DAILY_TOKEN_BUDGET = int(os.getenv("GLOBAL_DAILY_TOKEN_BUDGET", "90000"))
 INSTALL_DAILY_CHATS = int(os.getenv("INSTALL_DAILY_CHATS", "15"))
-INSTALL_DAILY_INGESTS = int(os.getenv("INSTALL_DAILY_INGESTS", "4"))
+
+# A student has five or six courses and will re-read a syllabus when it changes,
+# so this has to clear that comfortably. It was 4, which is fewer courses than a
+# normal timetable: the first person to try it ran out before finishing their own
+# semester, and the panel told them to come back tomorrow. The global ceiling is
+# what actually protects the key; this only stops one browser looping.
+INSTALL_DAILY_INGESTS = int(os.getenv("INSTALL_DAILY_INGESTS", "25"))
 
 # Rate limiting. Off by default so local development is never throttled, and on
 # for the hosted demo where the API key is the operator's.
