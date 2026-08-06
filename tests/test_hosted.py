@@ -52,6 +52,12 @@ def hosted(tmp_path, monkeypatch):
     monkeypatch.setattr(src.budget.budget, "install_chats", 1000)
     monkeypatch.setattr(src.budget.budget, "install_ingests", 1000)
 
+    # The budget clears itself when the UTC date changes. A run that straddles
+    # midnight would reset counters between two requests of the same test and
+    # turn an expected refusal into a success, which is a genuinely rare failure
+    # and an extremely confusing one. Pinning the day removes it.
+    monkeypatch.setattr(src.budget, "_today", lambda: "2026-08-05")
+
     src.store.reset_stores()
     src.tenancy.registry.clear()
     src.budget.budget.reset()

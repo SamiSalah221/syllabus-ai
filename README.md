@@ -174,7 +174,11 @@ the button to turn it on there. Chrome asks once, for that site only.
 The panel reads the syllabus of the course you are on, or downloads it if the page
 links a PDF instead, and pulls the assignment due dates straight from Canvas.
 Then it answers questions, lists the dates, exports them as a calendar file, and
-works out what you need on what is left.
+fills in the grade calculator from your actual Canvas scores so you can see what
+you need on what is left.
+
+Your grades are read from Canvas and stay in your browser. They are never sent to
+the server or to the model: that arithmetic runs in the page.
 
 Your syllabus is kept in your browser. The server holds a copy only while it is
 answering and discards it when it goes to sleep, at which point your browser

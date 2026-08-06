@@ -49,7 +49,9 @@ What it does:
 - Says it does not know instead of inventing a date it cannot find
 - Reads syllabi that are uploaded as a PDF, not just typed into the page
 - Lists key dates and grading weights, and exports deadlines as a calendar file
-- Works out what you need on what is left to hit the grade you want
+- Fills in the grade calculator from your actual Canvas scores, and works out what
+  you need on what is left to hit the grade you want. Your scores stay in your
+  browser and are never sent anywhere.
 - Streams answers as they are written
 
 What it does not do:
@@ -140,6 +142,9 @@ The user can point it at their own server instead in the advanced settings.
 - Website content: collected. The syllabus of the course the user is viewing and the
   questions they type are sent to the SyllabusAI server, and from there to the model
   provider that writes the answer. Used only for that.
+- The user's own scores in that course are read from Canvas to fill in the grade
+  calculator. They are processed entirely on the user's device, are never
+  transmitted to the SyllabusAI server or to the model provider, and are not stored.
 - Not sold to third parties. Not used for advertising, credit assessment, or lending.
 - Not used for any purpose unrelated to the extension's single purpose.
 

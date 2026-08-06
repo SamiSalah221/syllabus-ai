@@ -40,6 +40,72 @@ ASSIGNMENTS = [
 # how a lot of real courses are set up.
 PDF_COURSE = "999"
 
+# Assignment groups with weights and the student's own scores, which is where the
+# grade calculator gets its numbers. Deliberately mixed: one category fully
+# graded, one partly, one not started, so the "graded out of" display and the
+# "do not treat ungraded as zero" rule both get exercised.
+ASSIGNMENT_GROUPS = [
+    {
+        "id": 1,
+        "name": "Programming Assignments",
+        "group_weight": 30,
+        "assignments": [
+            {"id": 11, "name": "Programming Assignment 1", "points_possible": 100,
+             "submission": {"score": 92}},
+            {"id": 12, "name": "Programming Assignment 2", "points_possible": 100,
+             "submission": {"score": 88}},
+            {"id": 13, "name": "Programming Assignment 3", "points_possible": 100,
+             "submission": {"score": None}},
+        ],
+    },
+    {
+        "id": 2,
+        "name": "Midterm Exam",
+        "group_weight": 25,
+        "assignments": [
+            {"id": 21, "name": "Midterm Exam", "points_possible": 100,
+             "submission": {"score": 78}},
+        ],
+    },
+    {
+        "id": 3,
+        "name": "Final Exam",
+        "group_weight": 30,
+        "assignments": [
+            {"id": 31, "name": "Final Exam", "points_possible": 100, "submission": None},
+        ],
+    },
+    {
+        "id": 4,
+        "name": "Quizzes",
+        "group_weight": 10,
+        "assignments": [
+            {"id": 41, "name": "Quiz 1", "points_possible": 20, "submission": {"score": 18}},
+            {"id": 42, "name": "Quiz 2", "points_possible": 20, "submission": {"score": 15}},
+        ],
+    },
+    {
+        "id": 5,
+        "name": "Participation",
+        "group_weight": 5,
+        "assignments": [
+            {"id": 51, "name": "Participation", "points_possible": 50, "submission": None},
+        ],
+    },
+]
+
+# What Canvas itself reports. Deliberately not equal to what the categories above
+# average out to (84.2), because in a real course it often is not: Canvas drops
+# lowest scores, excuses assignments, and allows extra credit, none of which the
+# calculator can see. The divergence is the point, and the widget handles it by
+# showing this number rather than its own whenever nothing has been edited.
+ENROLLMENT = [
+    {
+        "type": "StudentEnrollment",
+        "grades": {"current_score": 85.5, "current_grade": "B"},
+    }
+]
+
 # Course id to the syllabus it serves. Ids are arbitrary, they only have to be
 # numeric so the content script's URL pattern matches.
 COURSES = {
@@ -155,10 +221,15 @@ class Handler(BaseHTTPRequestHandler):
         if not parts:
             return self._send(self._index())
 
-        # The assignments API, with the loop prefix Canvas really sends.
-        if parts[:2] == ["api", "v1"] and parts[-1] == "assignments":
-            body = JSON_PREFIX + json.dumps(ASSIGNMENTS)
-            return self._send(body, content_type="application/json; charset=utf-8")
+        # The API, with the loop prefix Canvas really sends.
+        if parts[:2] == ["api", "v1"]:
+            if parts[-1] == "assignments":
+                return self._json(ASSIGNMENTS)
+            if parts[-1] == "assignment_groups":
+                return self._json(ASSIGNMENT_GROUPS)
+            if parts[-1] == "enrollments":
+                return self._json(ENROLLMENT)
+            return self._json([])
 
         if parts[0] != "courses" or len(parts) < 2:
             return self._send("<h1>Not found</h1>", status=404)
@@ -205,6 +276,11 @@ class Handler(BaseHTTPRequestHandler):
             "<h1>Mock Canvas</h1><p>Open a course, then use the SyllabusAI widget.</p>"
             f"<ul>{links}</ul></body></html>"
         )
+
+    def _json(self, payload) -> None:
+        """Canvas prefixes JSON with a loop that never ends, so the mock does too."""
+        body = JSON_PREFIX + json.dumps(payload)
+        self._send(body, content_type="application/json; charset=utf-8")
 
     def _send(
         self,

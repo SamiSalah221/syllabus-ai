@@ -44,11 +44,12 @@
 <div class="callout">
   <strong>The short version.</strong> The extension reads the syllabus of the Canvas
   course you are looking at and sends it to the SyllabusAI server, which passes it to
-  a language model to produce an answer. There is no account and no sign up. You are
-  identified only by a random number your browser made up, which is there to keep your
-  courses separate from someone else's and nothing more. Your syllabus is kept in your
-  browser. The server keeps it only while it is answering, and forgets it when it goes
-  to sleep.
+  a language model to produce an answer. It also reads your scores in that course, for
+  the grade calculator, and those never leave your browser. There is no account and no
+  sign up. You are identified only by a random number your browser made up, which is
+  there to keep your courses separate from someone else's and nothing more. Your
+  syllabus is kept in your browser. The server keeps it only while it is answering,
+  and forgets it when it goes to sleep.
 </div>
 
 <h2>What the extension reads</h2>
@@ -56,14 +57,24 @@
   <li>The text of the syllabus page for the Canvas course you are currently viewing,
       and the syllabus file if the page links one instead.</li>
   <li>The assignments listed for that course, with their due dates and points.</li>
+  <li>Your scores in that course, and the current grade Canvas shows you, so the
+      grade calculator does not have to ask you to type them in.</li>
   <li>The course id from the page address, and the course name from the page.</li>
   <li>The questions you type into the chat box.</li>
 </ul>
 <p>
   It reads these only on a Canvas course page, and only when you open the panel. It
-  does not read any other page. It does not read your grades, your messages, your
-  submissions, or anyone else's work.
+  does not read any other page, your messages, your submissions, or anyone else's
+  work.
 </p>
+
+<div class="callout">
+  <strong>Your grades stay in this browser.</strong> They are read from Canvas, used
+  to fill in the calculator, and kept on your device. They are never sent to the
+  SyllabusAI server, never sent to the language model, and are not part of anything
+  that gets indexed. The arithmetic runs in the page. If you uninstall the extension
+  they go with it.
+</div>
 
 <h2>Where that goes</h2>
 <p>
@@ -109,6 +120,8 @@
 <ul>
   <li>The syllabus text for courses you have opened, and the dates and grading table
       read out of it, so the panel still works when the server has forgotten them.</li>
+  <li>Nothing else about your grades: the scores are fetched from Canvas each time
+      you open the calculator rather than stored.</li>
   <li>The random identifier described above.</li>
   <li>The server address, if you changed it, and your own model provider key, if you
       chose to add one.</li>

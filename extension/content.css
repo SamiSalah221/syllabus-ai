@@ -493,6 +493,50 @@
   color: #111827;
 }
 
+/* Canvas's own number, which outranks anything computed here. */
+.syllabusai-official-grade {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #eef6fb;
+  border-radius: 8px;
+}
+
+.syllabusai-official-label { color: #4b5563; }
+.syllabusai-official-grade strong { font-size: 17px; color: #0374b5; }
+
+.syllabusai-grades-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+
+.syllabusai-grade-progress { color: #9ca3af; }
+
+/* A value read from Canvas rather than typed, until it is typed over. */
+.syllabusai-grade-row input.syllabusai-from-canvas {
+  background: #f0f7fc;
+  border-color: #a8cfe6;
+}
+
+.syllabusai-grade-refresh {
+  margin-top: 12px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #374151;
+  cursor: pointer;
+}
+
+.syllabusai-grade-refresh:hover { background: #f3f4f6; }
+
 .syllabusai-grades-warning {
   margin: 0 0 10px;
   padding: 8px 10px;

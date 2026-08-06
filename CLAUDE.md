@@ -126,6 +126,36 @@ call per syllabus, and the labels are a judgement about what a person can find i
 the document. **The corpus does not exist yet.** Until Sami adds one, extraction
 quality on real syllabi is improved but still unmeasured.
 
+### Grades come from Canvas, and never leave the browser (2026-08-05)
+
+The calculator used to ask a student to type in scores Canvas already had. It now
+reads `assignment_groups?include[]=assignments&include[]=submission`, which gives
+the real grading categories, the weights the instructor actually set when the
+course uses weighted grading, and the student's own scores, in one request. Points
+based courses fall back to each group's share of the total points available, and a
+course with no Canvas grades at all falls back to the syllabus grading table.
+
+Three rules worth keeping:
+
+- **Ungraded is not zero.** Only submissions with a score count toward a category.
+  Treating an ungraded assignment as a zero would tell a student in week three
+  that they are failing. Each row shows "graded out of total" so a high score on
+  one of eight does not read as settled.
+- **Canvas's own `current_score` wins over anything recomputed.** Canvas drops
+  lowest scores, excuses assignments, and allows extra credit, none of which this
+  models. So while nothing has been edited, "where you stand" is Canvas's number,
+  not ours. The moment a score is changed the display becomes a hypothetical and
+  the banner relabels to "Canvas says, before your changes". Showing two
+  disagreeing current grades would be worse than useless.
+- **Scores never reach the server.** They are not in an ingest payload, not sent
+  to the model, and not stored: they are re-fetched when the tab opens. That is
+  what lets the privacy policy say something short and true, and it was a
+  deliberate constraint rather than an accident.
+
+The privacy policy previously said "does not read your grades", which this made
+false. Updated in the same change: a policy that lags the code is worse than no
+policy.
+
 ### Where dates come from now (2026-08-05)
 
 Two sources, and they disagree. Canvas holds a real timestamp on every

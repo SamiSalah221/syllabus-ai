@@ -122,6 +122,90 @@
     return assignments;
   }
 
+  // --- Grades, straight from Canvas ---
+  //
+  // The calculator used to ask the student to type in every score they had
+  // already been given. Canvas knows all of it, and knows it exactly, so asking
+  // was busywork on top of an opportunity to typo.
+  //
+  // None of this ever leaves the browser. Scores are not sent to the SyllabusAI
+  // server, are not part of an ingestion, and are not needed to answer a
+  // question: the arithmetic runs here.
+
+  async function fetchCanvasGrades(courseId) {
+    const [groups, enrollment] = await Promise.all([
+      fetchAssignmentGroups(courseId),
+      fetchCurrentScore(courseId),
+    ]);
+
+    return { groups, official: enrollment };
+  }
+
+  // Assignment groups are the real grading categories, and when a course uses
+  // weighted grading they carry the weights the instructor actually set. That
+  // beats a weight a model read out of a sentence, for the same reason a due
+  // date off the assignment record beats one read out of prose.
+  async function fetchAssignmentGroups(courseId) {
+    try {
+      const raw = await canvasJson(
+        `/api/v1/courses/${courseId}/assignment_groups` +
+          "?include[]=assignments&include[]=submission&per_page=100"
+      );
+      if (!Array.isArray(raw)) return [];
+
+      return raw.map((group) => {
+        const assignments = group.assignments || [];
+        let earned = 0;
+        let possible = 0;
+        let graded = 0;
+
+        assignments.forEach((a) => {
+          const submission = a.submission;
+          const points = Number(a.points_possible);
+          // Only work that has actually been marked counts. Treating an ungraded
+          // assignment as a zero would tell a student in week three that they
+          // are failing.
+          if (!submission || submission.score === null || submission.score === undefined) return;
+          if (!points) return;
+
+          earned += Number(submission.score);
+          possible += points;
+          graded += 1;
+        });
+
+        return {
+          name: group.name,
+          weight: Number(group.group_weight) || 0,
+          earnedPercent: possible > 0 ? (earned / possible) * 100 : null,
+          graded,
+          total: assignments.length,
+          points: { earned, possible },
+        };
+      });
+    } catch (err) {
+      return [];
+    }
+  }
+
+  // What Canvas itself says the grade is, which is the number the student sees
+  // on their own grades page and the one to trust over anything we recompute.
+  async function fetchCurrentScore(courseId) {
+    try {
+      const raw = await canvasJson(
+        `/api/v1/courses/${courseId}/enrollments?user_id=self&type[]=StudentEnrollment`
+      );
+      if (!Array.isArray(raw) || raw.length === 0) return null;
+
+      const grades = raw[0].grades || {};
+      const score = grades.current_score;
+      return score === null || score === undefined
+        ? null
+        : { score: Number(score), letter: grades.current_grade || null };
+    } catch (err) {
+      return null;
+    }
+  }
+
   // A syllabus page that is nearly empty but links a file almost always means
   // the real syllabus is a PDF the instructor uploaded. Common enough that not
   // handling it would leave a lot of courses unusable.
@@ -560,35 +644,121 @@
 
   let gradeRows = null;
   let targetGrade = 90;
+  let gradeSource = "syllabus";
+  let officialGrade = null;
 
-  function loadGrades() {
+  async function loadGrades() {
     const panel = document.getElementById("syllabusai-grades");
-    const summary = cached.summary;
-    const grading = (summary && summary.grading) || [];
 
-    if (grading.length === 0) {
-      panel.textContent =
-        "No grading breakdown was found in this syllabus, so there is nothing to work from here.";
+    if (gradeRows !== null) {
+      renderGrades(panel);
       return;
     }
 
-    if (gradeRows === null) {
-      gradeRows = grading.map((c) => ({
-        name: c.name,
-        weight: c.weight_percent,
-        earned: null,
+    panel.textContent = "Reading your grades from Canvas...";
+
+    const { groups, official } = await fetchCanvasGrades(courseId);
+    officialGrade = official;
+
+    // Weighted grading: the categories and their weights come from Canvas, and
+    // so do the scores. Nothing to type in.
+    const weighted = groups.filter((g) => g.weight > 0);
+    if (weighted.length > 0) {
+      gradeSource = "canvas";
+      gradeRows = weighted.map((g) => ({
+        name: g.name,
+        weight: g.weight,
+        earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
+        fromCanvas: g.earnedPercent !== null,
+        graded: g.graded,
+        total: g.total,
       }));
+      renderGrades(panel);
+      return;
     }
 
+    // Points based course: no category weights to work with, so treat every
+    // group as its share of the total points available.
+    const withPoints = groups.filter((g) => g.points.possible > 0);
+    const totalPossible = groups.reduce((sum, g) => sum + g.points.possible, 0);
+    if (withPoints.length > 0 && totalPossible > 0) {
+      gradeSource = "canvas-points";
+      gradeRows = withPoints.map((g) => ({
+        name: g.name,
+        weight: round1((g.points.possible / totalPossible) * 100),
+        earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
+        fromCanvas: g.earnedPercent !== null,
+        graded: g.graded,
+        total: g.total,
+      }));
+      renderGrades(panel);
+      return;
+    }
+
+    // Nothing usable from Canvas, so fall back to whatever the syllabus said and
+    // let the student fill in their own scores.
+    const grading = (cached.summary && cached.summary.grading) || [];
+    if (grading.length === 0) {
+      panel.textContent =
+        "Canvas has no grades for this course yet, and no grading breakdown was found in the syllabus, so there is nothing to work from here.";
+      return;
+    }
+
+    gradeSource = "syllabus";
+    gradeRows = grading.map((c) => ({
+      name: c.name,
+      weight: c.weight_percent,
+      earned: null,
+      fromCanvas: false,
+    }));
     renderGrades(panel);
   }
 
+  function round1(value) {
+    return Math.round(value * 10) / 10;
+  }
+
+  const SOURCE_NOTE = {
+    canvas: "Weights and scores came from Canvas. Change anything to try a what if.",
+    "canvas-points":
+      "This course grades on points rather than weights, so each category is shown as its share of the points available.",
+    syllabus:
+      "Canvas had no grades to read, so these weights came from the syllabus. Fill in what you have scored.",
+  };
+
   function renderGrades(panel) {
     panel.textContent = "";
+
+    if (officialGrade) {
+      // Canvas's own number, shown first and never recomputed. If our arithmetic
+      // disagrees with it, Canvas is right and this is how a student notices.
+      const official = document.createElement("div");
+      official.className = "syllabusai-official-grade";
+
+      const label = document.createElement("span");
+      label.className = "syllabusai-official-label";
+      label.id = "syllabusai-official-label";
+      label.textContent = "Canvas says";
+
+      const value = document.createElement("strong");
+      value.textContent = officialGrade.letter
+        ? `${officialGrade.score} percent (${officialGrade.letter})`
+        : `${officialGrade.score} percent`;
+
+      official.appendChild(label);
+      official.appendChild(value);
+      panel.appendChild(official);
+    }
+
     panel.appendChild(sectionTitle("What you have scored"));
 
+    const note = document.createElement("p");
+    note.className = "syllabusai-grades-note";
+    note.textContent = SOURCE_NOTE[gradeSource];
+    panel.appendChild(note);
+
     const total = gradeRows.reduce((sum, r) => sum + r.weight, 0);
-    if (Math.abs(total - 100) > 0.5) {
+    if (gradeSource === "syllabus" && Math.abs(total - 100) > 0.5) {
       // Worth saying out loud: the weights came out of prose, and if they do not
       // add up the answers below are built on a shaky reading.
       const warning = document.createElement("p");
@@ -606,6 +776,15 @@
       const label = document.createElement("span");
       label.className = "syllabusai-grade-name";
       label.textContent = `${row.name} (${row.weight} percent)`;
+      // How much of the category is actually marked, so a high score on one of
+      // eight assignments does not read as a settled result.
+      if (row.total) {
+        label.title = `${row.graded} of ${row.total} graded`;
+        const progress = document.createElement("span");
+        progress.className = "syllabusai-grade-progress";
+        progress.textContent = ` ${row.graded}/${row.total}`;
+        label.appendChild(progress);
+      }
 
       const input = document.createElement("input");
       input.type = "number";
@@ -614,9 +793,14 @@
       input.step = "0.1";
       input.placeholder = "not graded";
       input.value = row.earned === null ? "" : row.earned;
+      if (row.fromCanvas) input.classList.add("syllabusai-from-canvas");
       input.addEventListener("input", () => {
         const raw = input.value.trim();
         gradeRows[index].earned = raw === "" ? null : parseFloat(raw);
+        // Once edited it is the student's number, not Canvas's, and should stop
+        // being presented as if it came from Canvas.
+        gradeRows[index].fromCanvas = false;
+        input.classList.remove("syllabusai-from-canvas");
         renderVerdict();
       });
 
@@ -653,7 +837,26 @@
     result.className = "syllabusai-grade-result";
     panel.appendChild(result);
 
+    if (gradeSource !== "syllabus") {
+      const refresh = document.createElement("button");
+      refresh.type = "button";
+      refresh.className = "syllabusai-grade-refresh";
+      refresh.textContent = "Get my latest grades";
+      refresh.addEventListener("click", () => {
+        gradeRows = null;
+        officialGrade = null;
+        loadGrades();
+      });
+      panel.appendChild(refresh);
+    }
+
     renderVerdict();
+  }
+
+  // Once any score has been changed the numbers describe a hypothetical, so
+  // Canvas's grade is no longer the thing being described.
+  function hasBeenEdited() {
+    return gradeRows.some((r) => r.earned !== null && !r.fromCanvas);
   }
 
   function renderVerdict() {
@@ -662,9 +865,27 @@
 
     result.textContent = "";
 
-    const now = currentGrade(gradeRows);
+    const computed = currentGrade(gradeRows);
+
+    // Canvas applies rules this cannot see: dropped lowest scores, excused work,
+    // extra credit. So where it has an opinion it is the answer, and showing a
+    // recomputed number beside it would just be two grades disagreeing.
+    const standing =
+      officialGrade && !hasBeenEdited()
+        ? `${officialGrade.score} percent`
+        : computed === null
+          ? "Nothing graded yet"
+          : `${computed.toFixed(1)} percent`;
+
+    const officialLabel = document.getElementById("syllabusai-official-label");
+    if (officialLabel) {
+      officialLabel.textContent = hasBeenEdited()
+        ? "Canvas says, before your changes"
+        : "Canvas says";
+    }
+
     const lines = [
-      ["Where you stand", now === null ? "Nothing graded yet" : `${now.toFixed(1)} percent`],
+      ["Where you stand", standing],
       ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} of 100 points`],
       ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`],
     ];
