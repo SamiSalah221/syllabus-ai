@@ -132,13 +132,26 @@
   // server, are not part of an ingestion, and are not needed to answer a
   // question: the arithmetic runs here.
 
+  // Why the grades could not be read, when they could not be. Swallowing this
+  // was a mistake: the panel quietly fell back to asking the student to type
+  // everything in, which looks identical to the feature not existing.
+  let gradeProblem = null;
+
   async function fetchCanvasGrades(courseId) {
+    gradeProblem = null;
+
     const [groups, enrollment] = await Promise.all([
       fetchAssignmentGroups(courseId),
       fetchCurrentScore(courseId),
     ]);
 
     return { groups, official: enrollment };
+  }
+
+  function noteGradeProblem(where, err) {
+    const detail = err && err.message ? err.message : String(err);
+    gradeProblem = `${where}: ${detail}`;
+    console.warn("[SyllabusAI] could not read grades from Canvas", where, err);
   }
 
   // Assignment groups are the real grading categories, and when a course uses
@@ -151,7 +164,14 @@
         `/api/v1/courses/${courseId}/assignment_groups` +
           "?include[]=assignments&include[]=submission&per_page=100"
       );
-      if (!Array.isArray(raw)) return [];
+      if (!Array.isArray(raw)) {
+        noteGradeProblem("assignment_groups", new Error("unexpected response shape"));
+        return [];
+      }
+      if (raw.length === 0) {
+        noteGradeProblem("assignment_groups", new Error("no assignment groups"));
+        return [];
+      }
 
       return raw.map((group) => {
         const assignments = group.assignments || [];
@@ -183,6 +203,7 @@
         };
       });
     } catch (err) {
+      noteGradeProblem("assignment_groups", err);
       return [];
     }
   }
@@ -194,7 +215,10 @@
       const raw = await canvasJson(
         `/api/v1/courses/${courseId}/enrollments?user_id=self&type[]=StudentEnrollment`
       );
-      if (!Array.isArray(raw) || raw.length === 0) return null;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        noteGradeProblem("enrollments", new Error("no student enrollment returned"));
+        return null;
+      }
 
       const grades = raw[0].grades || {};
       const score = grades.current_score;
@@ -202,6 +226,7 @@
         ? null
         : { score: Number(score), letter: grades.current_grade || null };
     } catch (err) {
+      noteGradeProblem("enrollments", err);
       return null;
     }
   }
@@ -701,6 +726,7 @@
     if (grading.length === 0) {
       panel.textContent =
         "Canvas has no grades for this course yet, and no grading breakdown was found in the syllabus, so there is nothing to work from here.";
+      if (gradeProblem) panel.appendChild(gradeProblemNote());
       return;
     }
 
@@ -716,6 +742,13 @@
 
   function round1(value) {
     return Math.round(value * 10) / 10;
+  }
+
+  function gradeProblemNote() {
+    const note = document.createElement("p");
+    note.className = "syllabusai-grades-warning";
+    note.textContent = `Canvas would not hand over your grades (${gradeProblem}). The full message is in the browser console.`;
+    return note;
   }
 
   const SOURCE_NOTE = {
@@ -756,6 +789,11 @@
     note.className = "syllabusai-grades-note";
     note.textContent = SOURCE_NOTE[gradeSource];
     panel.appendChild(note);
+
+    // Say why rather than quietly behaving like the older version.
+    if (gradeSource === "syllabus" && gradeProblem) {
+      panel.appendChild(gradeProblemNote());
+    }
 
     const total = gradeRows.reduce((sum, r) => sum + r.weight, 0);
     if (gradeSource === "syllabus" && Math.abs(total - 100) > 0.5) {
