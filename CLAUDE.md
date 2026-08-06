@@ -394,7 +394,20 @@ zero. The Groq key is a Container Apps secret.
   `ghcr.io/samisalah221/syllabus-ai:latest`, which must stay a **public** package or
   Container Apps cannot pull it.
 - To ship a change: push to main, wait for the image workflow, then
-  `az containerapp update --name syllabusai --resource-group syllabusai --image ghcr.io/samisalah221/syllabus-ai:latest`.
+  `az containerapp update --name syllabusai --resource-group syllabusai --image
+  ghcr.io/samisalah221/syllabus-ai:latest --revision-suffix <git short sha>`.
+
+  **The `--revision-suffix` is not optional, and leaving it off fails silently.**
+  Container Apps creates a new revision only when the template changes, and the
+  image string `...:latest` is identical every time, so the command reports
+  "Succeeded" and changes nothing. Seen on 2026-08-05: the deploy returned success,
+  `revision list` still showed one revision from two days earlier, and the live
+  `/metrics` was still missing a field the new code adds. A unique suffix forces a
+  new revision, which pulls the tag again.
+
+  Confirm the new build is actually serving before believing the deploy:
+  `curl -s <url>/metrics` and check for something only the new code emits, then run
+  `python scripts/smoke_deployment.py`.
 - The Azure CLI is not on PATH in this shell. Use
   `& "C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"`, and do not pipe its
   output through `2>&1 | ConvertFrom-Json` in PowerShell 5.1, because a WARNING line

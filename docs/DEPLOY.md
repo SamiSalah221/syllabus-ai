@@ -49,9 +49,16 @@ single demo course quietly returning a 500 while everything else looked healthy.
 
 To ship a change: push to `main`. The image rebuilds itself, then:
 
+Pass a `--revision-suffix` that changes every time, or the deploy does nothing and
+says it succeeded. Container Apps makes a new revision only when the template
+changes, and `...:latest` is the same string on every deploy, so without a suffix
+the old container keeps serving. A git short sha works and doubles as a record of
+what is running.
+
 ```bash
 az containerapp update \
   --name syllabusai --resource-group syllabusai \
+  --revision-suffix $(git rev-parse --short HEAD) \
   --image ghcr.io/samisalah221/syllabus-ai:latest
 ```
 
