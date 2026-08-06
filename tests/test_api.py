@@ -241,15 +241,17 @@ def test_get_conversation_reuses_state_per_session_and_course():
 
     conversations.clear()
 
-    first = _get_conversation("session-a", 1)
-    again = _get_conversation("session-a", 1)
-    other_course = _get_conversation("session-a", 2)
-    other_session = _get_conversation("session-b", 1)
+    first = _get_conversation("local", "session-a", 1)
+    again = _get_conversation("local", "session-a", 1)
+    other_course = _get_conversation("local", "session-a", 2)
+    other_session = _get_conversation("local", "session-b", 1)
+    other_tenant = _get_conversation("abc123", "session-a", 1)
 
     assert first is again
     assert first is not other_course
     assert first is not other_session
-    assert len(conversations) == 3
+    assert first is not other_tenant
+    assert len(conversations) == 4
 
     conversations.clear()
 
@@ -260,16 +262,16 @@ def test_get_conversation_evicts_oldest_past_the_cap():
     conversations.clear()
 
     for i in range(MAX_CONVERSATIONS):
-        _get_conversation(f"session-{i}", 1)
+        _get_conversation("local", f"session-{i}", 1)
 
     # Touch the oldest so it is no longer the eviction candidate.
-    _get_conversation("session-0", 1)
-    _get_conversation("overflow-session", 1)
+    _get_conversation("local", "session-0", 1)
+    _get_conversation("local", "overflow-session", 1)
 
     assert len(conversations) == MAX_CONVERSATIONS
-    assert "session-0:1" in conversations
-    assert "overflow-session:1" in conversations
-    assert "session-1:1" not in conversations
+    assert "local:session-0:1" in conversations
+    assert "local:overflow-session:1" in conversations
+    assert "local:session-1:1" not in conversations
 
     conversations.clear()
 

@@ -7,6 +7,7 @@ from langchain_core.documents import Document
 from src.config import CANDIDATE_K, RERANK_ENABLED, RETRIEVAL_K
 from src.ranking import rerank
 from src.store import get_vector_store
+from src.tenancy import DEFAULT_TENANT, registry
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +29,10 @@ def _to_chunk(document: Document, score: float) -> RetrievedChunk:
     )
 
 
-def _dense_search(question: str, course_id: int, k: int) -> list[tuple[Document, float]]:
-    vector_store = get_vector_store(course_id)
+def _dense_search(
+    question: str, course_id: int, k: int, tenant: str = DEFAULT_TENANT
+) -> list[tuple[Document, float]]:
+    vector_store = get_vector_store(course_id, tenant)
 
     with warnings.catch_warnings():
         # LangChain warns when a relevance score falls outside 0 to 1. With cosine
@@ -44,7 +47,12 @@ def _dense_search(question: str, course_id: int, k: int) -> list[tuple[Document,
         return vector_store.similarity_search_with_relevance_scores(question, k=k)
 
 
-def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> list[RetrievedChunk]:
+def retrieve_context(
+    question: str,
+    course_id: int,
+    k: int = RETRIEVAL_K,
+    tenant: str = DEFAULT_TENANT,
+) -> list[RetrievedChunk]:
     """Find the chunks most likely to answer a question.
 
     Dense search casts a wide net, then a cross encoder reorders what it found.
@@ -56,7 +64,8 @@ def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> lis
     """
     candidate_k = max(CANDIDATE_K, k) if RERANK_ENABLED else k
 
-    dense_results = _dense_search(question, course_id, candidate_k)
+    dense_results = _dense_search(question, course_id, candidate_k, tenant)
+    registry.touch(tenant, course_id)
 
     if RERANK_ENABLED:
         ranked = rerank(question, [doc for doc, _ in dense_results], k)
@@ -74,10 +83,10 @@ def retrieve_context(question: str, course_id: int, k: int = RETRIEVAL_K) -> lis
     return chunks
 
 
-def has_course_data(course_id: int) -> bool:
+def has_course_data(course_id: int, tenant: str = DEFAULT_TENANT) -> bool:
     """Check whether any chunks are stored for a course without loading them all."""
     try:
-        vector_store = get_vector_store(course_id)
+        vector_store = get_vector_store(course_id, tenant)
         existing = vector_store.get(limit=1)
         return bool(existing and existing["ids"])
     except Exception as e:

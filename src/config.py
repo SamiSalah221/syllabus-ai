@@ -76,13 +76,44 @@ API_PORT = 8000
 MAX_QUESTION_CHARS = int(os.getenv("MAX_QUESTION_CHARS", "2000"))
 MAX_SYLLABUS_CHARS = int(os.getenv("MAX_SYLLABUS_CHARS", "200000"))
 
-# Demo mode. A public deployment answers questions about syllabi that ship with
-# the project and nothing else: no Canvas credentials, no ingesting arbitrary
-# text, and rate limits on, because the API key belongs to whoever deployed it.
+# Course ids for the syllabi that ship with the project, well outside anything a
+# real Canvas course would use. They are reserved: a real user can never write to
+# one, and reads of them always come from the shared namespace.
+DEMO_COURSE_BASE = 800_000
+
+# Deployment modes. The two flags are independent and the hosted deployment sets
+# both:
+#
+#   neither          local development. One namespace, no quotas, no demo page.
+#   DEMO_MODE        the bundled syllabi are preloaded and served read only, and
+#                    / serves the demo page.
+#   HOSTED_MODE      extension users may ingest and chat in their own namespace,
+#                    with per install quotas and a global token budget.
+#   both             what runs in production: a public demo anyone can try, plus
+#                    real students using their own courses.
 DEMO_MODE = _flag("DEMO_MODE", False)
+HOSTED_MODE = _flag("HOSTED_MODE", False)
+
+# How many per install collections may exist at once. The server is deliberately
+# stateless (clients re-ingest from their own cache when data is missing), so
+# evicting the least recently touched course is invisible to users and keeps a
+# 1 GiB container from filling up.
+MAX_TENANT_COLLECTIONS = int(os.getenv("MAX_TENANT_COLLECTIONS", "300"))
+
+# Daily budget, hosted mode only. The free tier this runs on allows 100,000
+# tokens a day across every user at once, so the ceiling is real and shared.
+#
+# A chat turn costs roughly 2,000 tokens (system prompt, five retrieved chunks,
+# some history, the answer) and an extraction costs roughly 4,500. The global
+# budget therefore buys somewhere around 40 to 55 questions a day in total.
+# That is tens of active students, not thousands, and pretending otherwise would
+# just mean the key dies at noon instead of degrading politely.
+GLOBAL_DAILY_TOKEN_BUDGET = int(os.getenv("GLOBAL_DAILY_TOKEN_BUDGET", "90000"))
+INSTALL_DAILY_CHATS = int(os.getenv("INSTALL_DAILY_CHATS", "15"))
+INSTALL_DAILY_INGESTS = int(os.getenv("INSTALL_DAILY_INGESTS", "4"))
 
 # Rate limiting. Off by default so local development is never throttled, and on
 # for the hosted demo where the API key is the operator's.
-RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", DEMO_MODE)
+RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", DEMO_MODE or HOSTED_MODE)
 CHAT_RATE_LIMIT = os.getenv("CHAT_RATE_LIMIT", "10/minute" if DEMO_MODE else "30/minute")
 INGEST_RATE_LIMIT = os.getenv("INGEST_RATE_LIMIT", "10/minute")

@@ -153,3 +153,14 @@ def get_provider() -> LLMProvider:
     provider = build_provider(LLM_PROVIDER)
     logger.info(f"LLM provider: {provider.name} (model {provider.model})")
     return provider
+
+
+def build_provider_with_key(api_key: str) -> LLMProvider:
+    """A one request provider using a key the caller supplied.
+
+    Someone who brings their own key is spending their own quota, so they are
+    not charged against the shared budget. Built fresh every time and never
+    cached, because caching it would mean holding one person's credential in
+    process memory for the life of the server. The key is never logged.
+    """
+    return OpenAICompatProvider(api_key=api_key)

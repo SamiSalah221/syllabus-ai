@@ -3,8 +3,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from src.config import LLM_TEMPERATURE, active_model_name
-from src.llm import get_provider
+from src.llm import LLMProvider, get_provider
 from src.retrieval import RetrievedChunk, retrieve_context
+from src.tenancy import DEFAULT_TENANT
 
 logger = logging.getLogger(__name__)
 
@@ -96,14 +97,16 @@ def generate_answer(
     question: str,
     course_id: int,
     conversation: ConversationState | None = None,
+    tenant: str = DEFAULT_TENANT,
+    provider: LLMProvider | None = None,
 ) -> ChatResponse:
-    chunks = retrieve_context(question, course_id)
+    chunks = retrieve_context(question, course_id, tenant=tenant)
 
     if not chunks:
         return ChatResponse(answer=NO_DATA_ANSWER, sources=[])
 
     messages = _build_messages(question, chunks, conversation)
-    answer = get_provider().chat(messages, temperature=LLM_TEMPERATURE)
+    answer = (provider or get_provider()).chat(messages, temperature=LLM_TEMPERATURE)
 
     _record_exchange(conversation, question, answer)
 
@@ -116,6 +119,8 @@ def generate_answer_stream(
     question: str,
     course_id: int,
     conversation: ConversationState | None = None,
+    tenant: str = DEFAULT_TENANT,
+    provider: LLMProvider | None = None,
 ) -> tuple[list[RetrievedChunk], Iterator[str]]:
     """Retrieve once, then stream the answer.
 
@@ -123,7 +128,7 @@ def generate_answer_stream(
     a caller can show citations before generation finishes. Conversation history
     is recorded once the stream is fully consumed.
     """
-    chunks = retrieve_context(question, course_id)
+    chunks = retrieve_context(question, course_id, tenant=tenant)
 
     if not chunks:
         def _no_data() -> Iterator[str]:
@@ -135,7 +140,8 @@ def generate_answer_stream(
 
     def _stream() -> Iterator[str]:
         pieces: list[str] = []
-        for piece in get_provider().stream(messages, temperature=LLM_TEMPERATURE):
+        active = provider or get_provider()
+        for piece in active.stream(messages, temperature=LLM_TEMPERATURE):
             pieces.append(piece)
             yield piece
 

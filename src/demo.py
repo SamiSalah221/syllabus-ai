@@ -13,20 +13,20 @@ import logging
 import shutil
 from pathlib import Path
 
+from src.config import DEMO_COURSE_BASE
 from src.extraction import SUMMARY_DIR, load_summary, summary_path
 from src.ingestion import ingest_from_text
 from src.retrieval import has_course_data
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["DEMO_COURSE_BASE", "DEMO_COURSES", "demo_courses", "preload"]
+
 # Summaries generated ahead of time and shipped with the image. A hosted demo
 # scales to zero, so its filesystem is thrown away and rebuilt on every cold
 # start. Without these, each cold start would spend five LLM calls re-extracting
 # facts that never change.
 BAKED_SUMMARIES = Path(__file__).parent.parent / "data" / "demo_summaries"
-
-# Ids well outside anything a real Canvas course would use.
-DEMO_COURSE_BASE = 800_000
 
 # Titles a visitor sees, rather than a filename.
 DEMO_COURSES = {

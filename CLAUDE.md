@@ -9,10 +9,14 @@ plus ChromaDB for retrieval, local sentence-transformer embeddings, Ollama for
 generation, a Manifest V3 Chrome extension that injects a chat widget into Canvas
 pages, and a Streamlit UI.
 
-This is a headline resume project for New Grad SWE applications. It is being upgraded
-phase by phase from a minimal demo into something with measured retrieval quality, a
-live demo, and a published extension. The approved plan lives at
-`C:\Users\user\.claude\plans\look-into-the-current-vectorized-turing.md`.
+The 8 phase CV upgrade (measured retrieval, live demo, production polish) is complete;
+its plan is at `C:\Users\user\.claude\plans\look-into-the-current-vectorized-turing.md`.
+
+Since 2026-08-05 the goal is larger: a free tool students actually install and use,
+published on the Chrome Web Store, working out of the box with no Ollama, no API key,
+and no account. The current plan is
+`C:\Users\user\.claude\plans\look-at-the-current-cozy-pudding.md`. It is still a
+resume asset; the story becomes real users rather than a demo link.
 
 ## Commands
 
@@ -27,6 +31,77 @@ live demo, and a published extension. The approved plan lives at
 Both `ruff check` and `pytest` must pass before every commit.
 
 ## Hard-won findings (do not relitigate)
+
+### Serving many students from one deployment (2026-08-05)
+
+Three flags, not one. `DEMO_MODE` means "preload the bundled syllabi and serve the
+demo page, read only". `HOSTED_MODE` means "extension users may ingest and chat in
+their own namespace, with quotas". Production sets **both**: the demo has to keep
+working for recruiters while real students use their own courses. Local development
+sets neither and behaves exactly as it did before any of this existed.
+
+**Tenancy is an anonymous install id, not an account.** The extension generates a
+UUID once into `chrome.storage.local` and sends it as `X-Install-Id`, along with
+`X-Canvas-Host`. The server hashes the pair into 16 hex characters and namespaces the
+Chroma collection (`t{tenant}_c{course}`) and the summary directory. Course ids
+collide across schools, so the host must be in the hash. There is no PII anywhere in
+this, which is what makes the privacy policy short.
+
+The default namespace `local` deliberately keeps the **original** collection and file
+names (`course_310`, `data/summaries/course_310.json`). That is why no local vector
+store, eval workspace, or baked demo summary had to be rebuilt when tenancy landed,
+and why the retrieval evals were unchanged: pooled hit@1 0.862, MRR 0.916, identical
+to before.
+
+**The server is stateless on purpose, and Azure Files was rejected.** Chroma persists
+through SQLite, and SQLite over SMB is a documented locking and corruption hazard,
+slow on 0.5 vCPU besides. The extension already holds the syllabus text, so instead:
+a 404 on chat returns `{"code": "no_course_data"}`, and the client re-ingests from its
+own cache. `POST /ingest/text` accepts a `summary` field and returns the stored
+summary, so a client that cached the facts hands them back and the re-ingest costs
+**zero LLM calls** (embedding is local CPU). `tests/test_hosted.py` asserts the
+provider is never constructed on that path. Losing the disk on scale to zero is
+therefore invisible to users, and `MAX_TENANT_COLLECTIONS` eviction is safe for the
+same reason.
+
+**`get_vector_store` is a dict, not `lru_cache`.** Deleting a collection has to evict
+exactly one cached wrapper. A wrapper that survives its collection fails on the next
+query looking exactly like the hnsw segment reader bug below, which would send a
+future session down the wrong path entirely. `delete_course()` does both halves.
+
+**Never reload src modules in a test fixture.** `importlib.reload` rebinds every class
+in the module, so `TenantWriteDenied` raised afterwards is a different object than the
+one another test module imported, and `pytest.raises` silently stops matching. The
+symptom is tests that pass alone and fail in the suite. `tests/test_hosted.py`
+monkeypatches module attributes instead.
+
+### The daily budget, and what it really buys (2026-08-05)
+
+Groq's free tier is 100,000 tokens a day for **everyone put together**. Measured
+against it: a chat turn costs roughly 1,700 estimated tokens and an extraction on a
+short syllabus a few hundred to 4,500 depending on length. So the honest capacity is
+tens of questions a day, not thousands. This caps at tens of active students, and the
+README and store listing must not imply otherwise.
+
+`src/budget.py` counts estimated tokens (four characters each, deliberately a little
+high) against a global daily ceiling, plus per install daily counts for chats and
+extractions. Both are in memory and reset on restart. That is acceptable and is
+written down rather than hidden: this app scales to zero, so a restart means nobody
+has asked anything recently, which is exactly when an undercount costs least.
+
+Two design points worth keeping:
+
+- The install cap is checked **before** the global one, so a heavy user is told they
+  personally ran out rather than that the site is busy.
+- Running out of budget never blocks ingestion. Embedding is free, so the syllabus is
+  still indexed and only extraction is deferred (`"extraction": "deferred_budget"`).
+  The dates arrive tomorrow; the questions work today.
+
+Verified live on 2026-08-05 against a local hosted server with the real Groq key: two
+install ids ingested the same course id 12345 from different Canvas hosts and each
+got its own answer (March 11 versus April 2), the third chat returned a structured
+429 with `retry_at`, facts and the .ics kept working while chat was refused, and the
+demo courses still answered with no headers at all.
 
 ### Chroma must be created with cosine distance
 

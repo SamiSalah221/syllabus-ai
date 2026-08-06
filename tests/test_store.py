@@ -2,7 +2,13 @@ from unittest.mock import patch
 
 import pytest
 
-from src.store import collection_name, get_embeddings, get_vector_store, reset_stores
+from src.store import (
+    collection_name,
+    delete_course,
+    get_embeddings,
+    get_vector_store,
+    reset_stores,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -70,4 +76,40 @@ def test_reset_stores_drops_cached_collections(mock_chroma):
     get_vector_store(7)
 
     # Without the reset the second call would have been served from cache.
+    assert mock_chroma.call_count == 2
+
+
+@patch("src.store.Chroma")
+def test_the_same_course_in_two_namespaces_gets_two_collections(mock_chroma):
+    get_vector_store(12345, "tenant-a")
+    get_vector_store(12345, "tenant-b")
+
+    assert mock_chroma.call_count == 2
+    assert [c.kwargs["collection_name"] for c in mock_chroma.call_args_list] == [
+        "ttenant-a_c12345",
+        "ttenant-b_c12345",
+    ]
+
+
+@patch("src.store.Chroma")
+def test_the_default_namespace_is_cached_under_one_key(mock_chroma):
+    """Passing the default explicitly must not open a second client."""
+    first = get_vector_store(8)
+    again = get_vector_store(8, "local")
+
+    assert first is again
+    assert mock_chroma.call_count == 1
+
+
+@patch("src.store.Chroma")
+def test_delete_course_drops_the_collection_and_its_cached_wrapper(mock_chroma):
+    """A surviving wrapper would point at a collection that no longer exists, and
+    the next query through it fails looking like the hnsw segment reader bug
+    rather than the deliberate delete it actually was."""
+    store = get_vector_store(55, "tenant-a")
+
+    delete_course(55, "tenant-a")
+    store.delete_collection.assert_called_once()
+
+    get_vector_store(55, "tenant-a")
     assert mock_chroma.call_count == 2

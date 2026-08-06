@@ -57,13 +57,19 @@ SentenceTransformer('all-MiniLM-L6-v2'); \
 CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2'); \
 print('models cached')"
 
-# The vector store is built at startup and lives inside the container.
+# The vector store is built at startup and lives inside the container. It is
+# deliberately disposable: this app scales to zero, and clients re-ingest from
+# their own cached copy when they find their course missing.
 ENV SYLLABUSAI_DATA_DIR=/app/data/runtime
 RUN mkdir -p /app/data/runtime && chown -R app:app /app
 
 USER app
 
+# Both modes at once: DEMO_MODE serves the sample syllabi and the demo page for
+# anyone who lands on the URL, HOSTED_MODE lets extension users index their own
+# courses in their own namespace with a daily budget on top.
 ENV DEMO_MODE=1 \
+    HOSTED_MODE=1 \
     LLM_PROVIDER=openai_compat \
     RATE_LIMIT_ENABLED=true \
     PORT=7860

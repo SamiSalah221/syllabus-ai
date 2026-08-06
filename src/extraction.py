@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.config import DATA_DIR, EXTRACTION_MAX_CHARS
 from src.llm import get_provider
+from src.tenancy import DEFAULT_TENANT
 
 logger = logging.getLogger(__name__)
 
@@ -101,12 +102,21 @@ def _extract_json(raw: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
-def summary_path(course_id: int) -> Path:
-    return SUMMARY_DIR / f"course_{course_id}.json"
+def summary_path(course_id: int, tenant: str = DEFAULT_TENANT) -> Path:
+    """Where one course's facts live.
+
+    The default namespace keeps the original flat layout, so summaries written
+    before tenancy existed (including the ones baked into the demo image) are
+    still found. Per install summaries go in a subdirectory named for the
+    namespace key, which is a hash and therefore already safe as a path segment.
+    """
+    if tenant == DEFAULT_TENANT:
+        return SUMMARY_DIR / f"course_{course_id}.json"
+    return SUMMARY_DIR / tenant / f"course_{course_id}.json"
 
 
-def load_summary(course_id: int) -> CourseSummary | None:
-    path = summary_path(course_id)
+def load_summary(course_id: int, tenant: str = DEFAULT_TENANT) -> CourseSummary | None:
+    path = summary_path(course_id, tenant)
     if not path.exists():
         return None
     try:
@@ -116,11 +126,10 @@ def load_summary(course_id: int) -> CourseSummary | None:
         return None
 
 
-def save_summary(summary: CourseSummary) -> None:
-    SUMMARY_DIR.mkdir(parents=True, exist_ok=True)
-    summary_path(summary.course_id).write_text(
-        summary.model_dump_json(indent=2), encoding="utf-8"
-    )
+def save_summary(summary: CourseSummary, tenant: str = DEFAULT_TENANT) -> None:
+    path = summary_path(summary.course_id, tenant)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(summary.model_dump_json(indent=2), encoding="utf-8")
 
 
 def _looks_like_a_size_limit(error: Exception) -> bool:
@@ -200,7 +209,12 @@ def extract_summary(course_id: int, course_name: str, syllabus_text: str) -> Cou
     raise RuntimeError("unreachable")
 
 
-def extract_and_save(course_id: int, course_name: str, syllabus_text: str) -> CourseSummary | None:
+def extract_and_save(
+    course_id: int,
+    course_name: str,
+    syllabus_text: str,
+    tenant: str = DEFAULT_TENANT,
+) -> CourseSummary | None:
     """Extract and persist, swallowing failures.
 
     Called at the end of ingestion. A model that is slow, unreachable, or simply
@@ -212,7 +226,7 @@ def extract_and_save(course_id: int, course_name: str, syllabus_text: str) -> Co
         logger.warning(f"Could not extract a summary for course {course_id}: {e}")
         return None
 
-    save_summary(summary)
+    save_summary(summary, tenant)
     logger.info(
         f"Extracted {len(summary.key_dates)} dates and "
         f"{len(summary.grading)} grade components for course {course_id}"

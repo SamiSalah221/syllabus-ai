@@ -1,0 +1,1134 @@
+{
+  "git_sha": "a2eac98",
+  "timestamp": "2026-08-06T02:09:31.728402+00:00",
+  "label": "",
+  "mode": "retrieval",
+  "k": 5,
+  "config": {
+    "embedding_model": "all-MiniLM-L6-v2",
+    "llm_provider": "ollama"
+  },
+  "retrieval": {
+    "overall": {
+      "questions": 65,
+      "hit@1": 0.9385,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "mrr": 0.9641
+    },
+    "by_category": {
+      "dates": {
+        "questions": 12,
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 1.0
+      },
+      "grading": {
+        "questions": 10,
+        "hit@1": 0.8,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 0.9
+      },
+      "logistics": {
+        "questions": 16,
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 1.0
+      },
+      "policy": {
+        "questions": 27,
+        "hit@1": 0.9259,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 0.9506
+      }
+    }
+  },
+  "retrieval_details": [
+    {
+      "id": "q001",
+      "category": "dates",
+      "question": "When is the midterm?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9255
+    },
+    {
+      "id": "q002",
+      "category": "dates",
+      "question": "When is the final exam and where is it held?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.5383
+    },
+    {
+      "id": "q003",
+      "category": "dates",
+      "question": "What is the last day I can withdraw from this class?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8641
+    },
+    {
+      "id": "q004",
+      "category": "policy",
+      "question": "What happens if I turn in a programming assignment late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9507
+    },
+    {
+      "id": "q005",
+      "category": "policy",
+      "question": "Do I get any free extensions?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7697
+    },
+    {
+      "id": "q006",
+      "category": "grading",
+      "question": "How much is the final exam worth?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.0973
+    },
+    {
+      "id": "q007",
+      "category": "grading",
+      "question": "Is there any extra credit?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9518
+    },
+    {
+      "id": "q008",
+      "category": "grading",
+      "question": "How many programming assignments are there and what is each worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9596
+    },
+    {
+      "id": "q009",
+      "category": "policy",
+      "question": "Am I allowed to use ChatGPT for the coding assignments?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.2754
+    },
+    {
+      "id": "q010",
+      "category": "policy",
+      "question": "Can I bring notes to the exams?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9154
+    },
+    {
+      "id": "q011",
+      "category": "policy",
+      "question": "What happens if I miss a quiz?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0384
+    },
+    {
+      "id": "q012",
+      "category": "logistics",
+      "question": "When are the instructor's office hours?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9231
+    },
+    {
+      "id": "q013",
+      "category": "logistics",
+      "question": "Do I need to buy the textbook?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0004
+    },
+    {
+      "id": "q014",
+      "category": "logistics",
+      "question": "What is the prerequisite for this course?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8242
+    },
+    {
+      "id": "q017",
+      "category": "dates",
+      "question": "When is Exam 1?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9899
+    },
+    {
+      "id": "q018",
+      "category": "dates",
+      "question": "When is Exam 2?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.995
+    },
+    {
+      "id": "q019",
+      "category": "dates",
+      "question": "When is the final exam?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9996
+    },
+    {
+      "id": "q020",
+      "category": "policy",
+      "question": "Can I turn in WebAssign homework late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9952
+    },
+    {
+      "id": "q021",
+      "category": "policy",
+      "question": "What if I turn in a written problem set late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8781
+    },
+    {
+      "id": "q022",
+      "category": "policy",
+      "question": "Are any homework scores dropped?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9808
+    },
+    {
+      "id": "q023",
+      "category": "policy",
+      "question": "How many attempts do I get on each WebAssign question?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9743
+    },
+    {
+      "id": "q024",
+      "category": "policy",
+      "question": "Can I take a makeup exam if I miss one?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1917
+    },
+    {
+      "id": "q025",
+      "category": "grading",
+      "question": "How much is the final exam worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1159
+    },
+    {
+      "id": "q026",
+      "category": "grading",
+      "question": "What letter grade is an 85?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0022
+    },
+    {
+      "id": "q027",
+      "category": "grading",
+      "question": "What percent of my grade is WebAssign homework?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9925
+    },
+    {
+      "id": "q028",
+      "category": "logistics",
+      "question": "When is WebAssign homework due each week?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9953
+    },
+    {
+      "id": "q029",
+      "category": "logistics",
+      "question": "Is the final exam cumulative?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9994
+    },
+    {
+      "id": "q030",
+      "category": "logistics",
+      "question": "Where can I get free tutoring?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9966
+    },
+    {
+      "id": "q031",
+      "category": "logistics",
+      "question": "Do I need a graphing calculator?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0309
+    },
+    {
+      "id": "q033",
+      "category": "policy",
+      "question": "What is the late policy for essays?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9839
+    },
+    {
+      "id": "q034",
+      "category": "policy",
+      "question": "Can I turn in a discussion board post late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9859
+    },
+    {
+      "id": "q035",
+      "category": "policy",
+      "question": "Am I allowed to use AI in this class?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.6567
+    },
+    {
+      "id": "q036",
+      "category": "policy",
+      "question": "What happens if I skip peer review?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1396
+    },
+    {
+      "id": "q037",
+      "category": "policy",
+      "question": "How much feedback do I have to give in peer review?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9927
+    },
+    {
+      "id": "q038",
+      "category": "policy",
+      "question": "What happens if I stop participating for a couple of weeks?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0001
+    },
+    {
+      "id": "q039",
+      "category": "grading",
+      "question": "How much is the researched argument essay worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.983
+    },
+    {
+      "id": "q040",
+      "category": "grading",
+      "question": "How much of my grade is the portfolio?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1085
+    },
+    {
+      "id": "q041",
+      "category": "logistics",
+      "question": "When is work due each week?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1534
+    },
+    {
+      "id": "q042",
+      "category": "logistics",
+      "question": "What citation style should I use?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0007
+    },
+    {
+      "id": "q043",
+      "category": "logistics",
+      "question": "How long does the reflective introduction need to be?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1994
+    },
+    {
+      "id": "q044",
+      "category": "logistics",
+      "question": "How long is a Writing Center appointment?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9991
+    },
+    {
+      "id": "q046",
+      "category": "dates",
+      "question": "When is Lecture Exam 1?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9954
+    },
+    {
+      "id": "q047",
+      "category": "dates",
+      "question": "When is the comprehensive final exam?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9962
+    },
+    {
+      "id": "q048",
+      "category": "dates",
+      "question": "When is the second lab practical?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9699
+    },
+    {
+      "id": "q049",
+      "category": "policy",
+      "question": "Do I have to pass the lab to pass the course?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.999
+    },
+    {
+      "id": "q050",
+      "category": "policy",
+      "question": "How many labs can I miss?",
+      "rank": 3,
+      "retrieved": 5,
+      "top_score": 0.0151
+    },
+    {
+      "id": "q051",
+      "category": "policy",
+      "question": "Can I take pictures in the cadaver lab?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.3117
+    },
+    {
+      "id": "q052",
+      "category": "policy",
+      "question": "What happens if I miss a lab practical?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9617
+    },
+    {
+      "id": "q053",
+      "category": "policy",
+      "question": "Are late lab reports accepted?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9997
+    },
+    {
+      "id": "q054",
+      "category": "policy",
+      "question": "Can I type my lab reports?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7909
+    },
+    {
+      "id": "q055",
+      "category": "grading",
+      "question": "How much are the lecture exams worth in total?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.0075
+    },
+    {
+      "id": "q056",
+      "category": "logistics",
+      "question": "What do I need to wear to lab?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7496
+    },
+    {
+      "id": "q057",
+      "category": "logistics",
+      "question": "When does lab section L03 meet?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.973
+    },
+    {
+      "id": "q058",
+      "category": "logistics",
+      "question": "How does the lab practical work?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9434
+    },
+    {
+      "id": "q060",
+      "category": "dates",
+      "question": "When is the first increment due?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.0926
+    },
+    {
+      "id": "q061",
+      "category": "dates",
+      "question": "When is the working prototype due?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9759
+    },
+    {
+      "id": "q062",
+      "category": "dates",
+      "question": "When is the midterm exam?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9795
+    },
+    {
+      "id": "q063",
+      "category": "logistics",
+      "question": "Is there a final exam in this course?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9928
+    },
+    {
+      "id": "q064",
+      "category": "policy",
+      "question": "Can I pick my own team?",
+      "rank": 3,
+      "retrieved": 4,
+      "top_score": 0.0033
+    },
+    {
+      "id": "q065",
+      "category": "policy",
+      "question": "Can I switch teams later in the semester?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.0122
+    },
+    {
+      "id": "q066",
+      "category": "policy",
+      "question": "How much can peer evaluations change my individual grade?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9984
+    },
+    {
+      "id": "q067",
+      "category": "policy",
+      "question": "What is the penalty for a late increment?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.954
+    },
+    {
+      "id": "q068",
+      "category": "policy",
+      "question": "Can we use AI assistants on the project?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9715
+    },
+    {
+      "id": "q069",
+      "category": "grading",
+      "question": "How much is each increment worth?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.9973
+    },
+    {
+      "id": "q070",
+      "category": "logistics",
+      "question": "When are standup notes due?",
+      "rank": 1,
+      "retrieved": 4,
+      "top_score": 0.8178
+    }
+  ],
+  "retrieval_pooled": {
+    "overall": {
+      "questions": 65,
+      "hit@1": 0.8615,
+      "hit@3": 0.9846,
+      "hit@5": 1.0,
+      "mrr": 0.9159
+    },
+    "by_category": {
+      "dates": {
+        "questions": 12,
+        "hit@1": 0.8333,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 0.9167
+      },
+      "grading": {
+        "questions": 10,
+        "hit@1": 0.7,
+        "hit@3": 0.9,
+        "hit@5": 1.0,
+        "mrr": 0.8033
+      },
+      "logistics": {
+        "questions": 16,
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 1.0
+      },
+      "policy": {
+        "questions": 27,
+        "hit@1": 0.8519,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "mrr": 0.9074
+      }
+    }
+  },
+  "retrieval_pooled_details": [
+    {
+      "id": "q001",
+      "category": "dates",
+      "question": "When is the midterm?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9255
+    },
+    {
+      "id": "q002",
+      "category": "dates",
+      "question": "When is the final exam and where is it held?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.9835
+    },
+    {
+      "id": "q003",
+      "category": "dates",
+      "question": "What is the last day I can withdraw from this class?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8641
+    },
+    {
+      "id": "q004",
+      "category": "policy",
+      "question": "What happens if I turn in a programming assignment late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9507
+    },
+    {
+      "id": "q005",
+      "category": "policy",
+      "question": "Do I get any free extensions?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7697
+    },
+    {
+      "id": "q006",
+      "category": "grading",
+      "question": "How much is the final exam worth?",
+      "rank": 5,
+      "retrieved": 5,
+      "top_score": 0.94
+    },
+    {
+      "id": "q007",
+      "category": "grading",
+      "question": "Is there any extra credit?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9518
+    },
+    {
+      "id": "q008",
+      "category": "grading",
+      "question": "How many programming assignments are there and what is each worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9596
+    },
+    {
+      "id": "q009",
+      "category": "policy",
+      "question": "Am I allowed to use ChatGPT for the coding assignments?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.2754
+    },
+    {
+      "id": "q010",
+      "category": "policy",
+      "question": "Can I bring notes to the exams?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9154
+    },
+    {
+      "id": "q011",
+      "category": "policy",
+      "question": "What happens if I miss a quiz?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0384
+    },
+    {
+      "id": "q012",
+      "category": "logistics",
+      "question": "When are the instructor's office hours?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9231
+    },
+    {
+      "id": "q013",
+      "category": "logistics",
+      "question": "Do I need to buy the textbook?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0004
+    },
+    {
+      "id": "q014",
+      "category": "logistics",
+      "question": "What is the prerequisite for this course?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8242
+    },
+    {
+      "id": "q017",
+      "category": "dates",
+      "question": "When is Exam 1?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9899
+    },
+    {
+      "id": "q018",
+      "category": "dates",
+      "question": "When is Exam 2?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.995
+    },
+    {
+      "id": "q019",
+      "category": "dates",
+      "question": "When is the final exam?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9996
+    },
+    {
+      "id": "q020",
+      "category": "policy",
+      "question": "Can I turn in WebAssign homework late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9952
+    },
+    {
+      "id": "q021",
+      "category": "policy",
+      "question": "What if I turn in a written problem set late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8781
+    },
+    {
+      "id": "q022",
+      "category": "policy",
+      "question": "Are any homework scores dropped?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9808
+    },
+    {
+      "id": "q023",
+      "category": "policy",
+      "question": "How many attempts do I get on each WebAssign question?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9743
+    },
+    {
+      "id": "q024",
+      "category": "policy",
+      "question": "Can I take a makeup exam if I miss one?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1917
+    },
+    {
+      "id": "q025",
+      "category": "grading",
+      "question": "How much is the final exam worth?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.94
+    },
+    {
+      "id": "q026",
+      "category": "grading",
+      "question": "What letter grade is an 85?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0022
+    },
+    {
+      "id": "q027",
+      "category": "grading",
+      "question": "What percent of my grade is WebAssign homework?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9925
+    },
+    {
+      "id": "q028",
+      "category": "logistics",
+      "question": "When is WebAssign homework due each week?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9953
+    },
+    {
+      "id": "q029",
+      "category": "logistics",
+      "question": "Is the final exam cumulative?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9994
+    },
+    {
+      "id": "q030",
+      "category": "logistics",
+      "question": "Where can I get free tutoring?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9966
+    },
+    {
+      "id": "q031",
+      "category": "logistics",
+      "question": "Do I need a graphing calculator?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0309
+    },
+    {
+      "id": "q033",
+      "category": "policy",
+      "question": "What is the late policy for essays?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9839
+    },
+    {
+      "id": "q034",
+      "category": "policy",
+      "question": "Can I turn in a discussion board post late?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9859
+    },
+    {
+      "id": "q035",
+      "category": "policy",
+      "question": "Am I allowed to use AI in this class?",
+      "rank": 3,
+      "retrieved": 5,
+      "top_score": 0.9899
+    },
+    {
+      "id": "q036",
+      "category": "policy",
+      "question": "What happens if I skip peer review?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1396
+    },
+    {
+      "id": "q037",
+      "category": "policy",
+      "question": "How much feedback do I have to give in peer review?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9927
+    },
+    {
+      "id": "q038",
+      "category": "policy",
+      "question": "What happens if I stop participating for a couple of weeks?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.0009
+    },
+    {
+      "id": "q039",
+      "category": "grading",
+      "question": "How much is the researched argument essay worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.983
+    },
+    {
+      "id": "q040",
+      "category": "grading",
+      "question": "How much of my grade is the portfolio?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1085
+    },
+    {
+      "id": "q041",
+      "category": "logistics",
+      "question": "When is work due each week?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1534
+    },
+    {
+      "id": "q042",
+      "category": "logistics",
+      "question": "What citation style should I use?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0007
+    },
+    {
+      "id": "q043",
+      "category": "logistics",
+      "question": "How long does the reflective introduction need to be?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.1994
+    },
+    {
+      "id": "q044",
+      "category": "logistics",
+      "question": "How long is a Writing Center appointment?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9991
+    },
+    {
+      "id": "q046",
+      "category": "dates",
+      "question": "When is Lecture Exam 1?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9954
+    },
+    {
+      "id": "q047",
+      "category": "dates",
+      "question": "When is the comprehensive final exam?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9962
+    },
+    {
+      "id": "q048",
+      "category": "dates",
+      "question": "When is the second lab practical?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9699
+    },
+    {
+      "id": "q049",
+      "category": "policy",
+      "question": "Do I have to pass the lab to pass the course?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.999
+    },
+    {
+      "id": "q050",
+      "category": "policy",
+      "question": "How many labs can I miss?",
+      "rank": 3,
+      "retrieved": 5,
+      "top_score": 0.0151
+    },
+    {
+      "id": "q051",
+      "category": "policy",
+      "question": "Can I take pictures in the cadaver lab?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.3117
+    },
+    {
+      "id": "q052",
+      "category": "policy",
+      "question": "What happens if I miss a lab practical?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9617
+    },
+    {
+      "id": "q053",
+      "category": "policy",
+      "question": "Are late lab reports accepted?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9997
+    },
+    {
+      "id": "q054",
+      "category": "policy",
+      "question": "Can I type my lab reports?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7909
+    },
+    {
+      "id": "q055",
+      "category": "grading",
+      "question": "How much are the lecture exams worth in total?",
+      "rank": 3,
+      "retrieved": 5,
+      "top_score": 0.1823
+    },
+    {
+      "id": "q056",
+      "category": "logistics",
+      "question": "What do I need to wear to lab?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.7496
+    },
+    {
+      "id": "q057",
+      "category": "logistics",
+      "question": "When does lab section L03 meet?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.973
+    },
+    {
+      "id": "q058",
+      "category": "logistics",
+      "question": "How does the lab practical work?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9434
+    },
+    {
+      "id": "q060",
+      "category": "dates",
+      "question": "When is the first increment due?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0926
+    },
+    {
+      "id": "q061",
+      "category": "dates",
+      "question": "When is the working prototype due?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9759
+    },
+    {
+      "id": "q062",
+      "category": "dates",
+      "question": "When is the midterm exam?",
+      "rank": 2,
+      "retrieved": 5,
+      "top_score": 0.9982
+    },
+    {
+      "id": "q063",
+      "category": "logistics",
+      "question": "Is there a final exam in this course?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9928
+    },
+    {
+      "id": "q064",
+      "category": "policy",
+      "question": "Can I pick my own team?",
+      "rank": 3,
+      "retrieved": 5,
+      "top_score": 0.0033
+    },
+    {
+      "id": "q065",
+      "category": "policy",
+      "question": "Can I switch teams later in the semester?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.0122
+    },
+    {
+      "id": "q066",
+      "category": "policy",
+      "question": "How much can peer evaluations change my individual grade?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9984
+    },
+    {
+      "id": "q067",
+      "category": "policy",
+      "question": "What is the penalty for a late increment?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.954
+    },
+    {
+      "id": "q068",
+      "category": "policy",
+      "question": "Can we use AI assistants on the project?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9715
+    },
+    {
+      "id": "q069",
+      "category": "grading",
+      "question": "How much is each increment worth?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.9973
+    },
+    {
+      "id": "q070",
+      "category": "logistics",
+      "question": "When are standup notes due?",
+      "rank": 1,
+      "retrieved": 5,
+      "top_score": 0.8178
+    }
+  ],
+  "pooled_chunks": 25
+}

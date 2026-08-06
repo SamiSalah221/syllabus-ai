@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -15,22 +15,33 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from src.budget import budget, estimate_chat_cost, estimate_tokens
 from src.calendar_export import to_ics
 from src.canvas_client import get_user_courses
 from src.config import (
     CHAT_RATE_LIMIT,
     DEMO_MODE,
+    HOSTED_MODE,
     INGEST_RATE_LIMIT,
     MAX_QUESTION_CHARS,
     MAX_SYLLABUS_CHARS,
     RATE_LIMIT_ENABLED,
 )
-from src.extraction import load_summary
+from src.extraction import CourseSummary, load_summary
 from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
+from src.llm import LLMProvider, build_provider_with_key
 from src.observability import metrics
 from src.pdf import PdfTooLarge, PdfUnreadable, extract_text
 from src.retrieval import RetrievedChunk, has_course_data
+from src.tenancy import (
+    TenantContext,
+    TenantWriteDenied,
+    read_tenant,
+    resolve_tenant,
+    write_tenant,
+)
+from src.tenancy import registry as tenant_registry
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -129,12 +140,37 @@ async def observe_requests(request: Request, call_next):
 @app.get("/metrics")
 def read_metrics():
     """Counters and latency percentiles since the process started."""
-    return metrics.snapshot()
+    snapshot = metrics.snapshot()
+    snapshot["mode"] = {"demo": DEMO_MODE, "hosted": HOSTED_MODE}
+    if HOSTED_MODE:
+        snapshot["budget"] = budget.snapshot()
+        snapshot["tenants"] = {
+            "live_collections": tenant_registry.size(),
+            "distinct": tenant_registry.tenants(),
+        }
+    return snapshot
 
 
-def _reject_in_demo() -> None:
-    """Close the write paths on a public deployment."""
-    if DEMO_MODE:
+def tenant_context(
+    x_install_id: str | None = Header(default=None),
+    x_canvas_host: str | None = Header(default=None),
+) -> TenantContext:
+    """The namespace this request reads and writes in.
+
+    Outside hosted mode this is always the single shared namespace, so local
+    development and the Streamlit app never have to send a header.
+    """
+    return resolve_tenant(x_install_id, x_canvas_host)
+
+
+def _writable_tenant(context: TenantContext, course_id: int) -> str:
+    """Resolve where to write, turning a refusal into the right HTTP status.
+
+    Outside hosted mode a deployment with DEMO_MODE on is read only, which is
+    what the public demo was before any of this existed. In hosted mode the
+    write paths are open, and the tenancy rules decide who may write where.
+    """
+    if DEMO_MODE and not HOSTED_MODE:
         raise HTTPException(
             status_code=403,
             detail=(
@@ -143,9 +179,70 @@ def _reject_in_demo() -> None:
             ),
         )
 
+    try:
+        return write_tenant(context, course_id)
+    except TenantWriteDenied as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
-def _get_conversation(session_id: str, course_id: int) -> ConversationState:
-    key = f"{session_id}:{course_id}"
+
+def caller_key(request: Request, context: TenantContext) -> str:
+    """What the daily quota counts against.
+
+    The install id when there is one, and the client address otherwise, so a
+    request with no install id cannot dodge the count by simply omitting it.
+    """
+    return context.install_id or f"ip:{get_remote_address(request)}"
+
+
+def byo_provider(x_llm_key: str | None = Header(default=None)) -> LLMProvider | None:
+    """A provider built from a key the caller brought, if they brought one.
+
+    Nobody has to. It exists so a student who runs out of the shared daily
+    budget has a way to keep working the same day. The key is used for this one
+    request and then dropped: never stored, never written to a log.
+    """
+    if not x_llm_key or not HOSTED_MODE:
+        return None
+    try:
+        return build_provider_with_key(x_llm_key.strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That API key is not usable.")
+
+
+def _charge_or_refuse(caller: str, question: str, own_key: bool) -> None:
+    """Spend from the daily budget, or explain when it will be back."""
+    if not HOSTED_MODE or own_key:
+        return
+
+    denial = budget.check_chat(caller, estimate_chat_cost(question))
+    if denial is not None:
+        raise HTTPException(status_code=429, detail=denial.as_response())
+
+
+def _extraction_allowed(caller: str, body: "IngestTextRequest") -> tuple[bool, str]:
+    """Whether to spend a model call pulling facts out of this syllabus.
+
+    Indexing the text is free: it runs on local CPU, so a student out of budget
+    can still ask questions. Only the dates and the grading table cost anything,
+    which makes them the right thing to postpone rather than refuse the whole
+    ingestion over.
+    """
+    if body.summary is not None:
+        return False, "reused"
+
+    if not HOSTED_MODE:
+        return True, "extracted"
+
+    denial = budget.check_extraction(caller, estimate_tokens(body.syllabus_text))
+    if denial is not None:
+        logger.info(f"Extraction deferred for course {body.course_id}: {denial.code}")
+        return False, "deferred_budget"
+
+    return True, "extracted"
+
+
+def _get_conversation(tenant: str, session_id: str, course_id: int) -> ConversationState:
+    key = f"{tenant}:{session_id}:{course_id}"
 
     if key in conversations:
         conversations.move_to_end(key)
@@ -177,6 +274,15 @@ class IngestTextRequest(BaseModel):
     course_name: str = Field(max_length=500)
     syllabus_text: str = Field(min_length=1, max_length=MAX_SYLLABUS_CHARS)
 
+    # Facts this server already extracted once and the client kept. A hosted
+    # deployment scales to zero and loses its vector store, so clients re-ingest
+    # from their own copy; handing the summary back means that costs no LLM call.
+    summary: CourseSummary | None = None
+
+    # Assignment rows scraped from Canvas. Dates read straight off the page are
+    # more reliable than dates a model found in prose.
+    assignments: list[dict] = Field(default_factory=list, max_length=200)
+
 
 @app.get("/health")
 def health_check():
@@ -206,16 +312,35 @@ def list_courses():
 
 @app.post("/ingest/text")
 @limiter.limit(INGEST_RATE_LIMIT)
-def ingest_text(request: Request, body: IngestTextRequest):
-    _reject_in_demo()
+def ingest_text(
+    request: Request,
+    body: IngestTextRequest,
+    context: TenantContext = Depends(tenant_context),
+):
+    tenant = _writable_tenant(context, body.course_id)
+    caller = caller_key(request, context)
+    summarize, extraction = _extraction_allowed(caller, body)
+
     try:
         num_chunks = ingest_from_text(
-            body.course_id, body.course_name, body.syllabus_text
+            body.course_id,
+            body.course_name,
+            body.syllabus_text,
+            summarize=summarize,
+            tenant=tenant,
+            assignments=body.assignments,
+            summary=body.summary,
         )
-        return {"status": "success", "chunks_created": num_chunks}
     except Exception:
         logger.exception("Text ingestion failed")
         raise HTTPException(status_code=500, detail="Ingestion failed")
+
+    return {
+        "status": "success",
+        "chunks_created": num_chunks,
+        "extraction": extraction,
+        "summary": load_summary(body.course_id, tenant),
+    }
 
 
 @app.post("/ingest/pdf")
@@ -225,6 +350,7 @@ async def ingest_pdf(
     course_id: int = Form(...),
     course_name: str = Form(...),
     file: UploadFile = File(...),
+    context: TenantContext = Depends(tenant_context),
 ):
     """Ingest a syllabus from an uploaded PDF.
 
@@ -232,7 +358,7 @@ async def ingest_pdf(
     order, so the parameterized route would otherwise swallow this one and try to
     read "pdf" as a course id.
     """
-    _reject_in_demo()
+    tenant = _writable_tenant(context, course_id)
     data = await file.read()
 
     try:
@@ -242,7 +368,7 @@ async def ingest_pdf(
         raise HTTPException(status_code=400, detail=str(e))
 
     try:
-        num_chunks = ingest_from_text(course_id, course_name, text)
+        num_chunks = ingest_from_text(course_id, course_name, text, tenant=tenant)
     except Exception:
         logger.exception(f"PDF ingestion failed for course {course_id}")
         raise HTTPException(status_code=500, detail="Ingestion failed")
@@ -251,13 +377,28 @@ async def ingest_pdf(
         "status": "success",
         "chunks_created": num_chunks,
         "characters_extracted": len(text),
+        "summary": load_summary(course_id, tenant),
     }
 
 
 @app.post("/ingest/{course_id}")
 @limiter.limit(INGEST_RATE_LIMIT)
 def ingest(request: Request, course_id: int):
-    _reject_in_demo()
+    """Pull a syllabus straight from Canvas using the operator's API token.
+
+    Stays closed on a hosted deployment. The token belongs to whoever deployed
+    the server, so letting a stranger drive it would read that person's courses.
+    Extension users send the page they are already looking at to /ingest/text
+    instead, which needs no token at all.
+    """
+    if DEMO_MODE or HOSTED_MODE:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This server cannot reach your Canvas account. Use the extension, "
+                "which reads the syllabus page you are already signed in to."
+            ),
+        )
     try:
         num_chunks = ingest_course(course_id)
         if num_chunks == 0:
@@ -284,35 +425,35 @@ def _serialize_sources(sources: list[RetrievedChunk]) -> list[dict]:
     ]
 
 
-def _require_course_data(course_id: int) -> None:
-    if not has_course_data(course_id):
-        raise HTTPException(
-            status_code=404,
-            detail="No syllabus data found. Please ingest the course syllabus first.",
-        )
+# Returned with every 404 that a client can fix by re-ingesting. The hosted
+# server holds nothing a client cannot rebuild, so this is a routine event after
+# a scale to zero rather than an error worth showing anyone.
+NO_COURSE_DATA = {
+    "code": "no_course_data",
+    "detail": "No syllabus data found. Please ingest the course syllabus first.",
+}
+
+
+def _require_course_data(course_id: int, tenant: str) -> None:
+    if not has_course_data(course_id, tenant):
+        raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
 
 
 @app.get("/courses/{course_id}/summary")
-def course_summary(course_id: int):
+def course_summary(course_id: int, context: TenantContext = Depends(tenant_context)):
     """Structured facts extracted from a syllabus at ingestion time."""
-    summary = load_summary(course_id)
+    summary = load_summary(course_id, read_tenant(context, course_id))
     if summary is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No summary for this course. Ingest the syllabus first.",
-        )
+        raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
     return summary
 
 
 @app.get("/courses/{course_id}/deadlines.ics")
-def course_deadlines(course_id: int):
+def course_deadlines(course_id: int, context: TenantContext = Depends(tenant_context)):
     """Every extracted date as a calendar file."""
-    summary = load_summary(course_id)
+    summary = load_summary(course_id, read_tenant(context, course_id))
     if summary is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No summary for this course. Ingest the syllabus first.",
-        )
+        raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
     if not summary.key_dates:
         raise HTTPException(
             status_code=404, detail="No dates were found in this syllabus."
@@ -328,24 +469,37 @@ def course_deadlines(course_id: int):
 
 @app.post("/chat", response_model=ChatResponse)
 @limiter.limit(CHAT_RATE_LIMIT)
-def chat(request: Request, body: ChatRequest):
-    _require_course_data(body.course_id)
+def chat(
+    request: Request,
+    body: ChatRequest,
+    context: TenantContext = Depends(tenant_context),
+    provider: LLMProvider | None = Depends(byo_provider),
+):
+    tenant = read_tenant(context, body.course_id)
+    _require_course_data(body.course_id, tenant)
+    _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
 
-    conversation = _get_conversation(body.session_id, body.course_id)
+    conversation = _get_conversation(tenant, body.session_id, body.course_id)
 
     try:
         result = generate_answer(
             question=body.question,
             course_id=body.course_id,
             conversation=conversation,
-        )
-        return ChatResponse(
-            answer=result.answer,
-            sources=_serialize_sources(result.sources),
+            tenant=tenant,
+            provider=provider,
         )
     except Exception:
         logger.exception("Chat failed")
         raise HTTPException(status_code=500, detail="Failed to generate answer")
+
+    if HOSTED_MODE and provider is None:
+        budget.charge(estimate_tokens(result.answer))
+
+    return ChatResponse(
+        answer=result.answer,
+        sources=_serialize_sources(result.sources),
+    )
 
 
 def _sse(payload: dict) -> str:
@@ -354,22 +508,31 @@ def _sse(payload: dict) -> str:
 
 @app.post("/chat/stream")
 @limiter.limit(CHAT_RATE_LIMIT)
-def chat_stream(request: Request, body: ChatRequest):
+def chat_stream(
+    request: Request,
+    body: ChatRequest,
+    context: TenantContext = Depends(tenant_context),
+    provider: LLMProvider | None = Depends(byo_provider),
+):
     """Server-sent events: sources first, then answer tokens, then [DONE].
 
     Retrieval runs before the response starts so a failure there still surfaces as
     a normal HTTP error. Once tokens are flowing the status is already sent, so a
     mid-stream failure is reported as an error event instead.
     """
-    _require_course_data(body.course_id)
+    tenant = read_tenant(context, body.course_id)
+    _require_course_data(body.course_id, tenant)
+    _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
 
-    conversation = _get_conversation(body.session_id, body.course_id)
+    conversation = _get_conversation(tenant, body.session_id, body.course_id)
 
     try:
         sources, token_stream = generate_answer_stream(
             question=body.question,
             course_id=body.course_id,
             conversation=conversation,
+            tenant=tenant,
+            provider=provider,
         )
     except Exception:
         logger.exception("Chat stream failed to start")
@@ -377,12 +540,17 @@ def chat_stream(request: Request, body: ChatRequest):
 
     def event_stream() -> Iterator[str]:
         yield _sse({"type": "sources", "sources": _serialize_sources(sources)})
+        answered = 0
         try:
             for piece in token_stream:
+                answered += len(piece)
                 yield _sse({"type": "token", "content": piece})
         except Exception:
             logger.exception("Chat stream failed mid-generation")
             yield _sse({"type": "error", "message": "Failed to generate answer"})
+
+        if HOSTED_MODE and provider is None and answered:
+            budget.charge(estimate_tokens("x" * answered))
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
