@@ -28,6 +28,8 @@ SYLLABUS = (
     "Office hours are Tuesdays at 2pm in BYENG 210."
 )
 
+GRADE_Q = "How is the grade calculated?"
+
 OTHER_SYLLABUS = (
     "BIO 201 Human Anatomy. "
     "The midterm exam is on April 2, 2026 and is worth 40 percent."
@@ -97,12 +99,13 @@ def main() -> int:
     checks.check("demo page", status == 200, f"http {status}")
 
     status, courses = call(url, "/courses")
-    checks.check("course list", status == 200 and len(courses) == 5, f"{len(courses) if isinstance(courses, list) else '?'} courses")
+    found = len(courses) if isinstance(courses, list) else 0
+    checks.check("course list", status == 200 and found == 5, f"{found} courses")
 
     # Every one of them, because the failure mode was a single dead course.
     for index in range(5):
         status, body = call(
-            url, "/chat", {"question": "How is the grade calculated?", "course_id": DEMO_BASE + index}
+            url, "/chat", {"question": GRADE_Q, "course_id": DEMO_BASE + index}
         )
         checks.check(f"demo course {DEMO_BASE + index}", status == 200, f"http {status}")
 
@@ -139,19 +142,43 @@ def main() -> int:
     )
 
     print("\nGuards")
+    # Writing to a demo id is allowed, because a real course can share one. What
+    # has to hold is that it lands in the caller's namespace and a visitor with
+    # no install id still sees the bundled syllabus.
+    call(
+        url,
+        "/ingest/text",
+        {
+            "course_id": DEMO_BASE,
+            "course_name": "Not the sample",
+            "syllabus_text": "This course is graded entirely on interpretive dance.",
+        },
+        headers_a,
+    )
+    _, after = call(url, "/chat", {"question": GRADE_Q, "course_id": DEMO_BASE})
+    answer = after.get("answer", "") if isinstance(after, dict) else ""
+    checks.check(
+        "a visitor still sees the real sample",
+        "dance" not in answer.lower(),
+        answer[:70],
+    )
+
     status, _ = call(
         url,
         "/ingest/text",
         {"course_id": DEMO_BASE, "course_name": "x", "syllabus_text": "x"},
-        headers_a,
     )
-    checks.check("demo course cannot be overwritten", status == 403, f"http {status}")
+    checks.check("anonymous ingestion is refused", status == 403, f"http {status}")
 
     status, body = call(
         url, "/chat", {"question": "hi", "course_id": 779_999}, headers_a
     )
     code = body.get("detail", {}).get("code") if isinstance(body, dict) else None
-    checks.check("unknown course is recoverable", status == 404 and code == "no_course_data", str(code))
+    checks.check(
+        "unknown course is recoverable",
+        status == 404 and code == "no_course_data",
+        str(code),
+    )
 
     print("\nBudget")
     status, metrics = call(url, "/metrics")
