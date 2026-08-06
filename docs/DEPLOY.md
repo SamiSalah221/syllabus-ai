@@ -36,6 +36,17 @@ Azure Container Apps, resource group `syllabusai`, region eastus, 0.5 vCPU and
 1 GiB, scaling between zero and one replica. The image is built by GitHub Actions
 and published to `ghcr.io/samisalah221/syllabus-ai:latest`.
 
+After any deploy, check it from the outside:
+
+```bash
+python scripts/smoke_deployment.py
+```
+
+It asks every demo course a question, ingests a course as two different installs
+and confirms neither sees the other's, checks the guards, and prints what the day's
+budget has been spent on. It exists because the failure that mattered most was a
+single demo course quietly returning a 500 while everything else looked healthy.
+
 To ship a change: push to `main`. The image rebuilds itself, then:
 
 ```bash
