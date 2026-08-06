@@ -164,14 +164,30 @@ PDF_PAGE = """<!DOCTYPE html>
   </div>
   <h1>Course Syllabus</h1>
   <div id="course_syllabus" class="syllabus_content">
+    <h2>Welcome to the course</h2>
     <p>
       Please see the attached syllabus for the full details of this course,
       including the grading breakdown, the late work policy, the schedule of
       topics, and how to reach me outside of class. Email me with any questions
       and I am happy to help.
     </p>
+    <p>
+      Class meets Tuesday and Thursday. Attendance is expected. Readings are
+      posted a week ahead under Modules, and you should come having done them,
+      because we discuss rather than lecture. Laptops are fine for notes.
+      Office hours are listed in the attached document and I am also around
+      after class most days if something is on your mind.
+    </p>
+    <p>
+      A note on collaboration: talking through ideas is encouraged, submitting
+      someone else's work is not, and the line between them is described at
+      length in the syllabus. If you are unsure which side of it you are on,
+      ask me first rather than afterwards.
+    </p>
     <a class="instructure_file_link" title="Syllabus.pdf"
        href="/courses/{course}/files/4242?wrap=1">Syllabus.pdf</a>
+    <a class="instructure_file_link" title="Grading rubric"
+       href="/courses/{course}/files/4243?wrap=1">Detailed rubric</a>
   </div>
 </div>
 </body>
@@ -248,12 +264,26 @@ class Handler(BaseHTTPRequestHandler):
                 # sends the bytes from the download endpoint. Getting this wrong
                 # is what made real PDF syllabi unreadable, so the mock is now
                 # unhelpful in the same way Canvas is.
+                file_id = parts[parts.index("files") + 1]
                 if "download" not in parts:
                     return self._send(
                         "<!DOCTYPE html><html><body><h1>File preview</h1>"
-                        "<iframe src='/courses/999/files/4242/download'></iframe>"
+                        f"<iframe src='/courses/999/files/{file_id}/download'></iframe>"
                         "</body></html>"
                     )
+
+                # 4243 is named "Detailed rubric", which nothing could guess is
+                # part of the syllabus. Only the deeper search should reach it.
+                if file_id == "4243":
+                    return self._send_bytes(
+                        build_pdf(
+                            "Detailed rubric\n"
+                            "Late work: one free 24 hour extension per semester.\n"
+                            "Regrade requests must be made within one week."
+                        ),
+                        "application/pdf",
+                    )
+
                 text = (SYLLABI_DIR / "cse360_software_engineering.txt").read_text(
                     encoding="utf-8"
                 )

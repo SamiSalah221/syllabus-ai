@@ -174,6 +174,27 @@ Canvas prefixes `/api/v1` JSON with `while(1);` so a stolen response cannot be
 read by overriding the array constructor. Strip it before parsing. The mock
 server sends it too, so that path is actually exercised.
 
+### The attached file is usually the syllabus (corrected 2026-08-06)
+
+The rule below said to look for a file only when the page was nearly empty. That
+was wrong about how instructors write a syllabus page. They put a welcome, a
+paragraph on collaboration, maybe the whole meeting schedule, **and** attach the
+document that actually answers everything. Measured on a real course: the page
+was 917 characters, the threshold was 600, so the file was never looked for and
+the extension confidently answered from the part that says nothing.
+
+There is no length rule now. If a course attaches a file, it is read, and the
+page text is kept alongside rather than replaced, because the page often carries
+a changed date or an announcement the file predates. `/ingest/pdf` takes a list
+of files plus `extra_text` for exactly this.
+
+Refreshing asks why, because the two reasons want different work. A syllabus that
+changed just needs reading again. A syllabus where the answer is missing needs
+every attachment opened, including the one called "Detailed rubric" that nothing
+could have guessed was part of the syllabus. The deeper search is not the default
+because it costs more time and more of the daily allowance, and most refreshes do
+not need it.
+
 ### A syllabus page that is one link to a PDF (2026-08-05)
 
 Common enough to matter. Under 200 characters of body text plus a link to

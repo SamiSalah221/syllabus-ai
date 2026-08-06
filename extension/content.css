@@ -443,6 +443,72 @@
   display: none;
 }
 
+/* --- Asking why the student is refreshing --- */
+
+.syllabusai-ask {
+  position: absolute;
+  top: 68px;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  padding: 14px;
+}
+
+.syllabusai-ask-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.syllabusai-ask-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.syllabusai-ask-option:hover {
+  border-color: #0374b5;
+  background: #f7fbfe;
+}
+
+.syllabusai-ask-option strong {
+  display: block;
+  font-size: 13px;
+  color: #111827;
+  margin-bottom: 2px;
+}
+
+.syllabusai-ask-option span {
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #6b7280;
+}
+
+.syllabusai-ask-cancel {
+  border: none;
+  background: none;
+  color: #6b7280;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 4px 0 0;
+}
+
+.syllabusai-ask-cancel:hover { color: #374151; }
+
 /* --- Grade calculator --- */
 
 #syllabusai-grades {

@@ -367,23 +367,48 @@ async def ingest_pdf(
     request: Request,
     course_id: int = Form(...),
     course_name: str = Form(...),
-    file: UploadFile = File(...),
+    files: list[UploadFile] = File(...),
+    extra_text: str = Form(default=""),
     context: TenantContext = Depends(tenant_context),
 ):
-    """Ingest a syllabus from an uploaded PDF.
+    """Ingest a syllabus from one or more uploaded PDFs.
+
+    More than one because a course can attach a syllabus, a schedule, and a
+    grading policy as separate files, and the answer a student wants is as
+    likely to be in the second as the first.
+
+    `extra_text` is whatever the page itself said. A syllabus page usually
+    carries something the file does not, an announcement or a changed date, so
+    the two are indexed together rather than the file replacing the page.
 
     Declared before /ingest/{course_id}. FastAPI matches routes in declaration
     order, so the parameterized route would otherwise swallow this one and try to
     read "pdf" as a course id.
     """
     tenant = _writable_tenant(context, course_id)
-    data = await file.read()
 
-    try:
-        text = extract_text(data)
-    except (PdfTooLarge, PdfUnreadable) as e:
-        # These messages describe the user's own file, so they are safe to return.
-        raise HTTPException(status_code=400, detail=str(e))
+    parts = []
+    failures = []
+
+    for upload in files:
+        data = await upload.read()
+        try:
+            parts.append(extract_text(data))
+        except (PdfTooLarge, PdfUnreadable) as e:
+            # One unreadable attachment should not lose the others.
+            failures.append(f"{upload.filename}: {e}")
+
+    if extra_text.strip():
+        parts.append(extra_text.strip())
+
+    if not parts:
+        # These messages describe the user's own files, so they are safe to return.
+        raise HTTPException(
+            status_code=400,
+            detail="; ".join(failures) or "Nothing readable in that file.",
+        )
+
+    text = "\n\n".join(parts)
 
     try:
         num_chunks = ingest_from_text(course_id, course_name, text, tenant=tenant)
@@ -395,6 +420,8 @@ async def ingest_pdf(
         "status": "success",
         "chunks_created": num_chunks,
         "characters_extracted": len(text),
+        "files_read": len(parts) - (1 if extra_text.strip() else 0),
+        "files_failed": failures,
         # Returned so a client can cache what came out of the file and rebuild
         # later without downloading and uploading the whole PDF again.
         "text": text,

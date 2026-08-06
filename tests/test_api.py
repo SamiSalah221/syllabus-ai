@@ -96,7 +96,7 @@ def test_ingest_pdf_extracts_and_ingests(mock_ingest):
         "/ingest/pdf",
         data={"course_id": 1, "course_name": "CSE 310"},
         files={
-            "file": (
+            "files": (
                 "syllabus.pdf",
                 one_page_pdf("Midterm Exam: March 11, 2026"),
                 "application/pdf",
@@ -110,11 +110,64 @@ def test_ingest_pdf_extracts_and_ingests(mock_ingest):
     assert "Midterm Exam" in mock_ingest.call_args.args[2]
 
 
+@patch("src.api.ingest_from_text")
+def test_ingest_pdf_reads_several_files_and_keeps_the_page_text(mock_ingest):
+    """A course attaches the syllabus, the schedule, and the rubric separately,
+    and the page usually says something none of them do."""
+    mock_ingest.return_value = 5
+
+    response = client.post(
+        "/ingest/pdf",
+        data={
+            "course_id": 1,
+            "course_name": "CSE 310",
+            "extra_text": "Announcement: the midterm moved to March 18.",
+        },
+        files=[
+            (
+                "files",
+                ("syllabus.pdf", one_page_pdf("Grading: exams 60 percent"), "application/pdf"),
+            ),
+            (
+                "files",
+                ("rubric.pdf", one_page_pdf("Late work loses ten percent"), "application/pdf"),
+            ),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["files_read"] == 2
+
+    ingested = mock_ingest.call_args.args[2]
+    assert "exams 60 percent" in ingested
+    assert "Late work loses ten percent" in ingested
+    assert "midterm moved to March 18" in ingested
+
+
+@patch("src.api.ingest_from_text")
+def test_one_unreadable_attachment_does_not_lose_the_others(mock_ingest):
+    mock_ingest.return_value = 2
+
+    response = client.post(
+        "/ingest/pdf",
+        data={"course_id": 1, "course_name": "CSE 310"},
+        files=[
+            ("files", ("good.pdf", one_page_pdf("Final exam: May 6"), "application/pdf")),
+            ("files", ("broken.pdf", b"not a pdf at all", "application/pdf")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["files_read"] == 1
+    assert len(response.json()["files_failed"]) == 1
+    assert "Final exam" in mock_ingest.call_args.args[2]
+
+
 def test_ingest_pdf_rejects_a_file_that_is_not_a_pdf():
     response = client.post(
         "/ingest/pdf",
         data={"course_id": 1, "course_name": "CSE 310"},
-        files={"file": ("notes.txt", b"just some text", "application/pdf")},
+        files={"files": ("notes.txt", b"just some text", "application/pdf")},
     )
 
     assert response.status_code == 400

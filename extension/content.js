@@ -234,27 +234,53 @@
   // A syllabus page that is nearly empty but links a file almost always means
   // the real syllabus is a PDF the instructor uploaded. Common enough that not
   // handling it would leave a lot of courses unusable.
-  // How little text on the syllabus page means the real syllabus is elsewhere.
-  // This was 200, which is less than the "please see the attached syllabus for
-  // grading and policies, email me with questions" paragraph a lot of
-  // instructors write above the link, so the file was never even looked for.
-  const THIN_SYLLABUS_CHARS = 600;
+  // Attached files, and whether they look like the syllabus itself.
+  //
+  // There used to be a rule that the page had to be under a few hundred
+  // characters before the file was even looked for, on the theory that a page
+  // with real text on it was the syllabus. That is not how instructors write
+  // one: they put a paragraph, or a whole schedule, on the page and attach the
+  // document that actually answers everything. So the length rule is gone. If a
+  // course attaches a file, it gets read, and the page text is kept alongside
+  // rather than replaced.
+  const MAX_FILES = 4;
 
-  function findSyllabusPdfLink(doc, courseId) {
+  function findAttachedFiles(doc, courseId, deep) {
     const links = [...doc.querySelectorAll("a[href]")];
+    const seen = new Set();
+    const found = [];
 
-    const candidate = links.find((a) => {
+    links.forEach((a) => {
       const href = a.getAttribute("href") || "";
-      const label = (a.textContent || "").toLowerCase();
-      const title = (a.getAttribute("title") || "").toLowerCase();
-      const looksLikeFile = /\/files\/\d+/.test(href) || /\.pdf(\?|$)/i.test(href);
-      const namedSyllabus =
-        label.includes("syllabus") || title.includes("syllabus") || /syllab/i.test(href);
-      return looksLikeFile && (/\.pdf/i.test(href) || /\.pdf/i.test(label) || namedSyllabus);
+      const label = (a.textContent || "").trim();
+      const title = a.getAttribute("title") || "";
+      const haystack = `${href} ${label} ${title}`.toLowerCase();
+
+      const isFile = /\/files\/\d+/.test(href) || /\.pdf(\?|$)/i.test(href);
+      if (!isFile) return;
+
+      const looksLikePdf = /\.pdf/i.test(haystack);
+      const namedLikeSyllabus = /syllab|course info|greensheet|outline/i.test(haystack);
+
+      // A normal read takes the document that announces itself as the syllabus.
+      // A deeper search takes every attachment, because the grading policy is
+      // often a separate file with a name nothing could have guessed.
+      if (!deep && !(looksLikePdf || namedLikeSyllabus)) return;
+
+      const url = toDownloadUrl(href, courseId);
+      if (seen.has(url)) return;
+      seen.add(url);
+
+      found.push({ url, name: label || title || "attachment" });
     });
 
-    if (!candidate) return null;
-    return toDownloadUrl(candidate.getAttribute("href"), courseId);
+    // Most syllabus-looking first, so the cap keeps the useful ones.
+    found.sort((a, b) => {
+      const score = (f) => (/syllab/i.test(f.name + f.url) ? 0 : 1);
+      return score(a) - score(b);
+    });
+
+    return found.slice(0, MAX_FILES);
   }
 
   // A Canvas file link goes to a preview page, not to the file. Following it
@@ -394,12 +420,13 @@
     });
   }
 
-  async function apiIngestPdf(courseId, courseName, pdfBase64, assignments) {
+  async function apiIngestPdf(courseId, courseName, pdfList, pageText, assignments) {
     return sendToBackground({
       type: "INGEST_PDF",
       courseId: parseInt(courseId),
       courseName,
-      pdfBase64,
+      pdfList,
+      pageText,
       assignments,
       canvasHost: window.location.hostname,
     });
@@ -522,7 +549,7 @@
     // Event listeners
     document.getElementById("syllabusai-fab").addEventListener("click", togglePanel);
     document.querySelector(".syllabusai-close").addEventListener("click", togglePanel);
-    document.querySelector(".syllabusai-refresh").addEventListener("click", reingest);
+    document.querySelector(".syllabusai-refresh").addEventListener("click", askWhyRefreshing);
     document.getElementById("syllabusai-input").addEventListener("submit", handleSubmit);
     root.querySelectorAll(".syllabusai-tab").forEach((tab) => {
       tab.addEventListener("click", () => showTab(tab.dataset.tab));
@@ -1013,7 +1040,7 @@
     return sendToBackground({ type: "WAKE" });
   }
 
-  async function ingestCurrentCourse() {
+  async function ingestCurrentCourse(deep = false) {
     isIngesting = true;
 
     // The server sleeps when nobody is using it. Waking it takes about half a
@@ -1032,7 +1059,7 @@
 
     let syllabusText;
     let assignments = [];
-    let pdf = null;
+    const pdfs = [];
     let pdfProblem = null;
 
     try {
@@ -1040,17 +1067,23 @@
       syllabusText = page.text;
       assignments = await fetchAssignments(courseId, page.doc);
 
-      if (syllabusText.length < THIN_SYLLABUS_CHARS) {
-        const pdfUrl = findSyllabusPdfLink(page.doc, courseId);
-        if (pdfUrl) {
-          setStatus("loading", "Reading the syllabus file...");
+      const attachments = findAttachedFiles(page.doc, courseId, deep);
+      if (attachments.length > 0) {
+        setStatus(
+          "loading",
+          attachments.length === 1
+            ? "Opening the attached syllabus..."
+            : `Opening ${attachments.length} attached files...`
+        );
+
+        for (const file of attachments) {
           try {
-            pdf = await fetchPdfAsBase64(pdfUrl);
+            pdfs.push(await fetchPdfAsBase64(file.url));
           } catch (err) {
-            // Whatever text the page did have is better than nothing, so a file
-            // that will not open degrades rather than failing the whole thing.
-            console.warn("[SyllabusAI] could not read the linked syllabus file", pdfUrl, err);
-            pdfProblem = err.message;
+            // One attachment that will not open must not lose the others, or
+            // the page text, or the whole ingestion.
+            console.warn("[SyllabusAI] could not read", file.url, err);
+            pdfProblem = `${file.name}: ${err.message}`;
           }
         }
       }
@@ -1061,7 +1094,7 @@
       return;
     }
 
-    if (!syllabusText && !pdf) {
+    if (!syllabusText && pdfs.length === 0) {
       setStatus(
         "error",
         pdfProblem
@@ -1075,16 +1108,17 @@
 
     setStatus("loading", "Making sense of it...");
 
-    const result = pdf
-      ? await apiIngestPdf(courseId, courseName, pdf, assignments)
-      : await apiIngest(
-          courseId,
-          courseName,
-          syllabusText,
-          assignments,
-          // Facts from an earlier visit, so rebuilding a forgotten course is free.
-          cached.summary
-        );
+    const result =
+      pdfs.length > 0
+        ? await apiIngestPdf(courseId, courseName, pdfs, syllabusText, assignments)
+        : await apiIngest(
+            courseId,
+            courseName,
+            syllabusText,
+            assignments,
+            // Facts from an earlier visit, so rebuilding a forgotten course is free.
+            cached.summary
+          );
 
     if (result.success) {
       isIngested = true;
@@ -1093,7 +1127,7 @@
         // file, never the page text: the page is a sentence and a link, and
         // caching that would quietly replace the syllabus with nothing the next
         // time the server asked for a rebuild.
-        syllabusText: pdf ? result.data.text || "" : syllabusText,
+        syllabusText: pdfs.length > 0 ? result.data.text || "" : syllabusText,
         courseName,
         assignments,
         summary: result.data.summary || cached.summary || null,
@@ -1322,8 +1356,8 @@
     const button = document.createElement("button");
     button.className = "syllabusai-retry";
     button.type = "button";
-    button.textContent = "Refresh this syllabus";
-    button.addEventListener("click", reingest);
+    button.textContent = "Try harder to read it";
+    button.addEventListener("click", () => reingest(true));
     status.appendChild(document.createTextNode(" "));
     status.appendChild(button);
   }
@@ -1332,7 +1366,71 @@
   // A course can be ingested perfectly and still hold the wrong thing: the
   // syllabus was a file this did not know how to open yet, or the instructor
   // changed it. From the outside those look exactly like a course that worked.
-  async function reingest() {
+  // Two reasons a student presses refresh, and they want different work done.
+  // A syllabus that changed just needs reading again. A syllabus where the
+  // answer is missing needs every attachment opened, which is slower and spends
+  // more of the daily allowance, so it is not what happens by default.
+  function askWhyRefreshing() {
+    const existing = document.getElementById("syllabusai-refresh-ask");
+    if (existing) {
+      existing.remove();
+      return;
+    }
+
+    const ask = document.createElement("div");
+    ask.id = "syllabusai-refresh-ask";
+    ask.className = "syllabusai-ask";
+
+    const title = document.createElement("p");
+    title.className = "syllabusai-ask-title";
+    title.textContent = "Read this course again?";
+    ask.appendChild(title);
+
+    const options = [
+      {
+        label: "The syllabus changed",
+        detail: "Reads the page and the attached syllabus again. Takes a few seconds.",
+        deep: false,
+      },
+      {
+        label: "Something is missing or wrong",
+        detail:
+          "Also opens every other file attached to the page, in case the answer is in one of them. Slower.",
+        deep: true,
+      },
+    ];
+
+    options.forEach((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "syllabusai-ask-option";
+
+      const label = document.createElement("strong");
+      label.textContent = option.label;
+
+      const detail = document.createElement("span");
+      detail.textContent = option.detail;
+
+      button.appendChild(label);
+      button.appendChild(detail);
+      button.addEventListener("click", () => {
+        ask.remove();
+        reingest(option.deep);
+      });
+      ask.appendChild(button);
+    });
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "syllabusai-ask-cancel";
+    cancel.textContent = "Never mind";
+    cancel.addEventListener("click", () => ask.remove());
+    ask.appendChild(cancel);
+
+    document.getElementById("syllabusai-panel").appendChild(ask);
+  }
+
+  async function reingest(deep = false) {
     if (isIngesting) return;
 
     isIngested = false;
@@ -1350,7 +1448,7 @@
     const grades = document.getElementById("syllabusai-grades");
     if (grades) grades.textContent = "";
 
-    await ingestCurrentCourse();
+    await ingestCurrentCourse(deep);
   }
 
   function escapeHtml(text) {

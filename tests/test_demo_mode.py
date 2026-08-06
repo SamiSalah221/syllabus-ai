@@ -60,7 +60,7 @@ def test_pdf_upload_is_closed_in_demo_mode():
     response = client.post(
         "/ingest/pdf",
         data={"course_id": 1, "course_name": "X"},
-        files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")},
+        files={"files": ("s.pdf", b"%PDF-1.4", "application/pdf")},
     )
 
     # Rejected before the file is even parsed.

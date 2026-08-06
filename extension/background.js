@@ -234,18 +234,22 @@ async function ingestPdf(message) {
   const { backendUrl } = await getSettings();
 
   try {
-    const binary = atob(message.pdfBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-
     const form = new FormData();
     form.append("course_id", String(parseInt(message.courseId, 10)));
     form.append("course_name", message.courseName);
-    form.append(
-      "file",
-      new Blob([bytes], { type: "application/pdf" }),
-      "syllabus.pdf"
-    );
+    // The page usually says something the attachment does not, so both go.
+    form.append("extra_text", message.pageText || "");
+
+    (message.pdfList || []).forEach((encoded, index) => {
+      const binary = atob(encoded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      form.append(
+        "files",
+        new Blob([bytes], { type: "application/pdf" }),
+        `attachment-${index + 1}.pdf`
+      );
+    });
 
     const headers = await buildHeaders(message.canvasHost);
     // FormData sets its own content type with the multipart boundary.
