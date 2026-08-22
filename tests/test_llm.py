@@ -108,3 +108,159 @@ def test_openai_compat_stream_skips_empty_and_choiceless_chunks():
         assert list(provider.stream([{"role": "user", "content": "hi"}])) == ["May", " 4"]
 
     assert client.chat.completions.create.call_args.kwargs["stream"] is True
+
+
+class ModelGone(Exception):
+    """What an OpenAI compatible client raises for a model that no longer exists."""
+
+
+def test_a_retired_model_falls_back_to_the_next_one():
+    """Groq retired the configured model on 2026-08-16 and every answer became a 500."""
+    provider = OpenAICompatProvider(
+        api_key="test-key",
+        model="llama-3.3-70b-versatile",
+        fallbacks=["openai/gpt-oss-120b"],
+    )
+    client = MagicMock()
+    answer = MagicMock()
+    answer.choices = [MagicMock(**{"message.content": "The final is May 4."})]
+
+    def create(**kwargs):
+        if kwargs["model"] == "llama-3.3-70b-versatile":
+            raise ModelGone(
+                "Error code: 404 - {'error': {'message': 'The model "
+                "`llama-3.3-70b-versatile` does not exist', 'code': 'model_not_found'}}"
+            )
+        return answer
+
+    client.chat.completions.create.side_effect = create
+
+    with patch.object(provider, "_client", return_value=client):
+        assert provider.chat([{"role": "user", "content": "hi"}]) == "The final is May 4."
+
+    # The instance moved on, so the next question does not pay for the failure.
+    assert provider.model == "openai/gpt-oss-120b"
+
+
+def test_a_stream_falls_back_before_any_token_is_yielded():
+    provider = OpenAICompatProvider(
+        api_key="test-key", model="gone-model", fallbacks=["openai/gpt-oss-20b"]
+    )
+    client = MagicMock()
+
+    def create(**kwargs):
+        if kwargs["model"] == "gone-model":
+            raise ModelGone("model_decommissioned")
+        return [
+            MagicMock(choices=[MagicMock(**{"delta.content": "May "})]),
+            MagicMock(choices=[MagicMock(**{"delta.content": "4."})]),
+        ]
+
+    client.chat.completions.create.side_effect = create
+
+    with patch.object(provider, "_client", return_value=client):
+        assert list(provider.stream([{"role": "user", "content": "hi"}])) == ["May ", "4."]
+
+    assert provider.model == "openai/gpt-oss-20b"
+
+
+def test_an_error_that_is_not_about_the_model_is_raised_as_is():
+    """A bad key or a network failure must not silently try every model in turn."""
+    provider = OpenAICompatProvider(
+        api_key="test-key", model="openai/gpt-oss-120b", fallbacks=["openai/gpt-oss-20b"]
+    )
+    client = MagicMock()
+    client.chat.completions.create.side_effect = ValueError("Invalid API key")
+
+    with patch.object(provider, "_client", return_value=client):
+        with pytest.raises(ValueError, match="Invalid API key"):
+            provider.chat([{"role": "user", "content": "hi"}])
+
+    assert client.chat.completions.create.call_count == 1
+    assert provider.model == "openai/gpt-oss-120b"
+
+
+def test_the_last_model_in_the_chain_raises_rather_than_looping():
+    provider = OpenAICompatProvider(api_key="test-key", model="only-model", fallbacks=[])
+    client = MagicMock()
+    client.chat.completions.create.side_effect = ModelGone("model_not_found")
+
+    with patch.object(provider, "_client", return_value=client):
+        with pytest.raises(ModelGone):
+            provider.chat([{"role": "user", "content": "hi"}])
+
+
+def test_a_short_rate_limit_is_waited_out_once():
+    """The per minute ceiling clears while the student is still looking at the panel."""
+    provider = OpenAICompatProvider(api_key="test-key", model="openai/gpt-oss-120b")
+    client = MagicMock()
+    answer = MagicMock()
+    answer.choices = [MagicMock(**{"message.content": "OK"})]
+    client.chat.completions.create.side_effect = [
+        Exception("Error code: 429 - rate_limit_exceeded, please try again in 1.5s"),
+        answer,
+    ]
+
+    with patch.object(provider, "_client", return_value=client):
+        with patch("src.llm.time.sleep") as sleep:
+            assert provider.chat([{"role": "user", "content": "hi"}]) == "OK"
+
+    sleep.assert_called_once()
+    assert sleep.call_args.args[0] == 1.5
+
+
+def test_a_long_rate_limit_is_not_waited_out():
+    """A daily limit does not clear in a request, so it is reported instead."""
+    provider = OpenAICompatProvider(api_key="test-key", model="openai/gpt-oss-120b")
+    client = MagicMock()
+    client.chat.completions.create.side_effect = Exception(
+        "Error code: 429 - rate limit reached, please try again in 3600s"
+    )
+
+    with patch.object(provider, "_client", return_value=client):
+        with pytest.raises(Exception, match="429"):
+            provider.chat([{"role": "user", "content": "hi"}])
+
+    assert client.chat.completions.create.call_count == 1
+
+
+def test_the_configured_model_is_checked_against_what_the_provider_serves():
+    from src.llm import check_configured_model
+
+    provider = OpenAICompatProvider(
+        api_key="test-key", model="llama-3.3-70b-versatile", fallbacks=["openai/gpt-oss-120b"]
+    )
+
+    with patch("src.llm.get_provider", return_value=provider):
+        with patch.object(provider, "available_models", return_value={"openai/gpt-oss-120b"}):
+            problem = check_configured_model()
+        assert problem is not None
+        assert "llama-3.3-70b-versatile" in problem
+        assert "openai/gpt-oss-120b" in problem
+
+        with patch.object(
+            provider, "available_models", return_value={"llama-3.3-70b-versatile"}
+        ):
+            assert check_configured_model() is None
+
+        # A provider that will not answer must not be reported as broken.
+        with patch.object(provider, "available_models", return_value=set()):
+            assert check_configured_model() is None
+
+
+def test_a_request_waits_out_a_rate_limit_at_most_once():
+    """Sleeping once per candidate model could outlive the client that is waiting."""
+    provider = OpenAICompatProvider(
+        api_key="test-key", model="first-model", fallbacks=["second-model"]
+    )
+    client = MagicMock()
+    client.chat.completions.create.side_effect = Exception(
+        "Error code: 429 - rate_limit_exceeded, please try again in 2s"
+    )
+
+    with patch.object(provider, "_client", return_value=client):
+        with patch("src.llm.time.sleep") as sleep:
+            with pytest.raises(Exception, match="429"):
+                provider.chat([{"role": "user", "content": "hi"}])
+
+    assert sleep.call_count == 1

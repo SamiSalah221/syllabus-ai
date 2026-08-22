@@ -477,3 +477,42 @@ def test_scraped_assignments_are_indexed_alongside_the_syllabus(hosted):
         )
 
     assert "Project 2" in " ".join(s["content"] for s in chat.json()["sources"])
+
+
+def test_a_failed_generation_gives_the_budget_back(hosted):
+    """The dead model charged the shared budget for answers nobody received."""
+    import src.budget
+
+    with patch("src.ingestion._summarize", return_value=None):
+        ingest(hosted, INSTALL_A, 555, SYLLABUS_A)
+
+    spent_before = src.budget.budget.snapshot()["tokens_today"]
+
+    with patch("src.api.generate_answer", side_effect=RuntimeError("model is gone")):
+        response = hosted.post(
+            "/chat",
+            json={"question": "When is the midterm?", "course_id": 555},
+            headers=headers(INSTALL_A),
+        )
+
+    assert response.status_code == 500
+    assert src.budget.budget.snapshot()["tokens_today"] == spent_before
+
+
+def test_a_stream_that_never_starts_gives_the_budget_back(hosted):
+    import src.budget
+
+    with patch("src.ingestion._summarize", return_value=None):
+        ingest(hosted, INSTALL_A, 556, SYLLABUS_A)
+
+    spent_before = src.budget.budget.snapshot()["tokens_today"]
+
+    with patch("src.api.generate_answer_stream", side_effect=RuntimeError("model is gone")):
+        response = hosted.post(
+            "/chat/stream",
+            json={"question": "When is the midterm?", "course_id": 556},
+            headers=headers(INSTALL_A),
+        )
+
+    assert response.status_code == 500
+    assert src.budget.budget.snapshot()["tokens_today"] == spent_before

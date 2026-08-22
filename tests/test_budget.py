@@ -124,3 +124,33 @@ def test_rejections_are_counted_so_the_limits_can_be_tuned():
     budget.check_chat(INSTALL, 10)
 
     assert budget.snapshot()["quota_rejections_today"] == 2
+
+
+def test_a_refund_gives_back_an_estimate_that_was_never_spent():
+    """Five days of 500s on a retired model burned the budget for no answers."""
+    budget = Budget(global_tokens=10_000)
+
+    assert budget.check_chat(INSTALL, 2_000) is None
+    assert budget.snapshot()["tokens_today"] == 2_000
+
+    budget.refund(2_000)
+    assert budget.snapshot()["tokens_today"] == 0
+
+
+def test_a_refund_cannot_take_the_day_below_zero():
+    budget = Budget(global_tokens=10_000)
+    budget.check_chat(INSTALL, 100)
+
+    budget.refund(9_999)
+    assert budget.snapshot()["tokens_today"] == 0
+
+
+def test_a_refund_does_not_give_back_the_daily_question_count():
+    """The count is a loop stopper, not a bill: a failed request still asked."""
+    budget = Budget(global_tokens=10_000, install_chats=1)
+
+    assert budget.check_chat(INSTALL, 100) is None
+    budget.refund(100)
+
+    denial = budget.check_chat(INSTALL, 100)
+    assert denial is not None and denial.code == "install_quota"

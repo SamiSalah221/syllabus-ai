@@ -1,10 +1,10 @@
 """Keeping one free tier API key alive for a whole campus.
 
 The hosted deployment answers questions on the operator's key, which allows
-100,000 tokens a day for everyone put together. Without a ceiling the first
-person to open a loop, or the fortieth honest student, silently spends the rest
-of the day's budget and everyone after them gets a provider error they cannot
-act on.
+200,000 tokens a day for everyone put together (it was 100,000 before the
+provider retired the models this ran on). Without a ceiling the first person to
+open a loop, or the eightieth honest student, silently spends the rest of the
+day's budget and everyone after them gets a provider error they cannot act on.
 
 So there are two limits. A per install daily count stops any one browser from
 taking the whole day, and a global token budget stops the sum of everyone from
@@ -177,6 +177,21 @@ class Budget:
         with self._lock:
             self._roll()
             self._tokens += max(0, tokens)
+
+    def refund(self, tokens: int) -> None:
+        """Give back an estimate for a request that never reached the provider.
+
+        Charging on entry is right: a request that fails halfway still spent
+        tokens, and charging on the way out would let a client abandon streams
+        to answer for free. But a generation that failed before the provider
+        answered spent nothing, and the five days this deployment spent returning
+        500s on a retired model burned the day's budget for no answers at all.
+        The daily chat count is deliberately not refunded, since it is a loop
+        stopper rather than a bill.
+        """
+        with self._lock:
+            self._roll()
+            self._tokens = max(0, self._tokens - max(0, tokens))
 
     def snapshot(self) -> dict:
         with self._lock:

@@ -289,6 +289,66 @@ got its own answer (March 11 versus April 2), the third chat returned a structur
 429 with `retry_at`, facts and the .ics kept working while chat was refused, and the
 demo courses still answered with no headers at all.
 
+### The day the model was retired (2026-08-21)
+
+Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16,
+announced 2026-06-17. The model name was a default in `src/config.py` and the
+Azure container overrode nothing, so from that morning every `/chat`,
+`/chat/stream` and every extraction returned "Failed to generate answer". Nobody
+found out for five days: `/health` answers from the app, not the provider, and
+`scripts/smoke_deployment.py` only runs when a person runs it.
+
+Three things changed because of it, and the third is the one worth keeping.
+
+**The default is now `openai/gpt-oss-120b`, with a fallback list.**
+`OPENAI_COMPAT_MODEL_FALLBACKS` (default `openai/gpt-oss-20b`) is tried in order
+when a call fails with something matching `model_not_found`,
+`model_decommissioned`, `does not exist`, `has been deprecated`, or
+`no longer supported`. The match is on the message text because the status is a
+plain 404 or 400. `_call()` swaps `self.model` on the instance rather than only
+for that call, so a container running the day after a retirement does not pay for
+a failed attempt on every question. A stream falls back while it is being opened,
+never mid sentence. An error that is not about the model is re-raised at once, so
+a bad key does not walk the whole chain.
+
+**The free tier moved and so did the budget.** gpt-oss on Groq free: 30 RPM,
+1000 RPD, **8,000 TPM**, **200,000 TPD** (it was 100,000). `GLOBAL_DAILY_TOKEN_BUDGET`
+default is 180,000, deliberately under the real ceiling. The per minute limit is
+the one that bites in practice, so the provider waits out a `retry-after` under
+ten seconds once and retries; anything longer is reported rather than slept
+through, because a daily limit does not clear inside a request.
+
+**A failed generation now refunds the budget.** Charging on entry is still right
+(a request that fails halfway did spend tokens, and charging on the way out lets
+a client abandon streams to answer free), but five days of 500s spent the day's
+budget on answers nobody received. `budget.refund()` gives back the estimate when
+the provider was never reached: the `except` path in `chat`, the same in
+`chat_stream`, and a mid-stream failure that produced zero tokens. The daily
+question count is **not** refunded, because it is a loop stopper rather than a
+bill.
+
+**Do not check liveness with `/health`.** It proves the container is up, which is
+exactly what stayed true for five days. Model liveness needs a real generation,
+which is what `/ready` and the scheduled smoke check exist for.
+
+Two candidates were measured before choosing. `openai/gpt-oss-120b` and
+`openai/gpt-oss-20b` both answer, stream, and pass the strict JSON extraction
+unchanged (5 grade components totalling 100, 5 key dates on `cse310`).
+**`qwen/qwen3.6-27b` leaks its `<think>` block into `content`** and is unusable
+here without a stripper.
+
+### Models write dates with typographic spaces (2026-08-21)
+
+gpt-oss writes "March 11, 2026" with U+202F, a narrow no-break space, between the
+month and the day. Two consequences, both ours rather than the model's:
+`"March 11" in answer` is False on a correct answer, and printing it to a Windows
+console raises `UnicodeEncodeError: 'charmap' codec can't encode character
+'\u202f'`. `scripts/smoke_deployment.py` now flattens every space class through
+`plain()` before matching, and prints through an encode/decode with `replace` so
+displaying the evidence can never be what fails the run. Python's `\s` does match
+U+202F, so anything already normalising with a regex is fine; plain `in` and
+`str.split(" ")` are not.
+
 ### Chroma must be created with cosine distance
 
 `src/store.py` passes `collection_metadata={"hnsw:space": "cosine"}` on purpose.

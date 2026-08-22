@@ -27,7 +27,18 @@ LLM_TEMPERATURE = 0.1
 # OpenAI-compatible provider
 OPENAI_COMPAT_BASE_URL = os.getenv("OPENAI_COMPAT_BASE_URL", "https://api.groq.com/openai/v1")
 OPENAI_COMPAT_API_KEY = os.getenv("OPENAI_COMPAT_API_KEY", "")
-OPENAI_COMPAT_MODEL = os.getenv("OPENAI_COMPAT_MODEL", "llama-3.3-70b-versatile")
+OPENAI_COMPAT_MODEL = os.getenv("OPENAI_COMPAT_MODEL", "openai/gpt-oss-120b")
+
+# What to try when the configured model is gone. Groq retired
+# llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-08-16, which took the
+# hosted deployment down for five days: the model name was a default in this
+# file and nothing noticed. A provider that answers on a smaller model is worth
+# far more than one that returns a 500 with the right model name in the log.
+OPENAI_COMPAT_MODEL_FALLBACKS = [
+    name.strip()
+    for name in os.getenv("OPENAI_COMPAT_MODEL_FALLBACKS", "openai/gpt-oss-20b").split(",")
+    if name.strip()
+]
 
 
 def active_model_name() -> str:
@@ -107,15 +118,19 @@ HOSTED_MODE = _flag("HOSTED_MODE", False)
 # 1 GiB container from filling up.
 MAX_TENANT_COLLECTIONS = int(os.getenv("MAX_TENANT_COLLECTIONS", "300"))
 
-# Daily budget, hosted mode only. The free tier this runs on allows 100,000
-# tokens a day across every user at once, so the ceiling is real and shared.
+# Daily budget, hosted mode only. The free tier this runs on allows 200,000
+# tokens a day across every user at once for the gpt-oss models (it was 100,000
+# on the retired llama models), so the ceiling is real and shared. The other
+# limits that bite are 8,000 tokens a minute and 30 requests a minute, which is
+# why the provider retries once on a short 429 rather than failing the request.
 #
 # A chat turn costs roughly 2,000 tokens (system prompt, five retrieved chunks,
 # some history, the answer) and an extraction costs roughly 4,500. The global
-# budget therefore buys somewhere around 40 to 55 questions a day in total.
+# budget therefore buys somewhere around 80 to 110 questions a day in total.
 # That is tens of active students, not thousands, and pretending otherwise would
-# just mean the key dies at noon instead of degrading politely.
-GLOBAL_DAILY_TOKEN_BUDGET = int(os.getenv("GLOBAL_DAILY_TOKEN_BUDGET", "90000"))
+# just mean the key dies at noon instead of degrading politely. The default is
+# held below the real ceiling so an under estimate cannot cross it.
+GLOBAL_DAILY_TOKEN_BUDGET = int(os.getenv("GLOBAL_DAILY_TOKEN_BUDGET", "180000"))
 INSTALL_DAILY_CHATS = int(os.getenv("INSTALL_DAILY_CHATS", "15"))
 
 # A student has five or six courses and will re-read a syllabus when it changes,

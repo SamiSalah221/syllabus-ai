@@ -223,14 +223,20 @@ def byo_provider(x_llm_key: str | None = Header(default=None)) -> LLMProvider | 
         raise HTTPException(status_code=400, detail="That API key is not usable.")
 
 
-def _charge_or_refuse(caller: str, question: str, own_key: bool) -> None:
-    """Spend from the daily budget, or explain when it will be back."""
-    if not HOSTED_MODE or own_key:
-        return
+def _charge_or_refuse(caller: str, question: str, own_key: bool) -> int:
+    """Spend from the daily budget, or explain when it will be back.
 
-    denial = budget.check_chat(caller, estimate_chat_cost(question))
+    Returns what was charged, so a generation that never reaches the provider
+    can hand it back.
+    """
+    if not HOSTED_MODE or own_key:
+        return 0
+
+    estimate = estimate_chat_cost(question)
+    denial = budget.check_chat(caller, estimate)
     if denial is not None:
         raise HTTPException(status_code=429, detail=denial.as_response())
+    return estimate
 
 
 def _extraction_allowed(caller: str, body: "IngestTextRequest") -> tuple[bool, str]:
@@ -525,7 +531,9 @@ def chat(
 ):
     tenant = reading_tenant(context, body.course_id)
     _require_course_data(body.course_id, tenant)
-    _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
+    charged = _charge_or_refuse(
+        caller_key(request, context), body.question, provider is not None
+    )
 
     conversation = _get_conversation(tenant, body.session_id, body.course_id)
 
@@ -539,6 +547,8 @@ def chat(
         )
     except Exception:
         logger.exception("Chat failed")
+        # Nothing was generated, so nothing was spent.
+        budget.refund(charged)
         raise HTTPException(status_code=500, detail="Failed to generate answer")
 
     if HOSTED_MODE and provider is None:
@@ -570,7 +580,9 @@ def chat_stream(
     """
     tenant = reading_tenant(context, body.course_id)
     _require_course_data(body.course_id, tenant)
-    _charge_or_refuse(caller_key(request, context), body.question, provider is not None)
+    charged = _charge_or_refuse(
+        caller_key(request, context), body.question, provider is not None
+    )
 
     conversation = _get_conversation(tenant, body.session_id, body.course_id)
 
@@ -584,6 +596,8 @@ def chat_stream(
         )
     except Exception:
         logger.exception("Chat stream failed to start")
+        # Retrieval runs before the body starts, so nothing was generated.
+        budget.refund(charged)
         raise HTTPException(status_code=500, detail="Failed to generate answer")
 
     def event_stream() -> Iterator[str]:
@@ -595,6 +609,10 @@ def chat_stream(
                 yield _sse({"type": "token", "content": piece})
         except Exception:
             logger.exception("Chat stream failed mid-generation")
+            # A stream that produced nothing before failing never reached the
+            # provider either, most often because the model is gone.
+            if not answered:
+                budget.refund(charged)
             yield _sse({"type": "error", "message": "Failed to generate answer"})
 
         if HOSTED_MODE and provider is None and answered:

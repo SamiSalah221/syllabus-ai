@@ -8,12 +8,17 @@ server forgetting it.
 
     python scripts/smoke_deployment.py
     python scripts/smoke_deployment.py --url http://localhost:8000
+    python scripts/smoke_deployment.py --quick
 
-Costs a handful of model calls against whatever key the deployment uses.
+Costs a handful of model calls against whatever key the deployment uses. The
+quick form is what the scheduled check runs every few hours: it keeps the
+questions that prove the model answers and drops the ones that only prove
+isolation, which does not break on its own.
 """
 
 import argparse
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -29,6 +34,17 @@ SYLLABUS = (
 )
 
 GRADE_Q = "How is the grade calculated?"
+
+# Models write dates with typographic spaces. gpt-oss puts a narrow no-break
+# space (U+202F) inside "March 11 2026", so a plain substring test for the date
+# fails on a correct answer, and printing it raised UnicodeEncodeError on a
+# Windows console. Both are this script's problem, not the answer's.
+_SPACES = re.compile(r"[\u00a0\u2007\u2009\u202f\s]+")
+
+
+def plain(text):
+    """Answer text with every kind of space flattened, for matching and printing."""
+    return _SPACES.sub(" ", text).strip()
 
 OTHER_SYLLABUS = (
     "BIO 201 Human Anatomy. "
@@ -67,7 +83,11 @@ class Checks:
         self.failures = []
 
     def check(self, name, ok, detail=""):
-        print(f"  {'ok  ' if ok else 'FAIL'}  {name}{'  ' + detail if detail else ''}")
+        line = f"  {'ok  ' if ok else 'FAIL'}  {name}{'  ' + detail if detail else ''}"
+        # Never let printing the evidence be what fails the run.
+        print(line.encode(sys.stdout.encoding or "utf-8", "replace").decode(
+            sys.stdout.encoding or "utf-8", "replace"
+        ))
         if not ok:
             self.failures.append(name)
         return ok
@@ -76,6 +96,11 @@ class Checks:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=DEFAULT_URL, help="deployment to check")
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="the short form the scheduled check runs: is it up and does it answer",
+    )
     args = parser.parse_args()
     url = args.url.rstrip("/")
 
@@ -102,8 +127,10 @@ def main() -> int:
     found = len(courses) if isinstance(courses, list) else 0
     checks.check("course list", status == 200 and found == 5, f"{found} courses")
 
-    # Every one of them, because the failure mode was a single dead course.
-    for index in range(5):
+    # Every one of them, because the failure mode was a single dead course. The
+    # quick run asks only the first: it is checking that the model answers at
+    # all, and five questions every few hours is real budget.
+    for index in range(1 if args.quick else 5):
         status, body = call(
             url, "/chat", {"question": GRADE_Q, "course_id": DEMO_BASE + index}
         )
@@ -121,8 +148,11 @@ def main() -> int:
     status, body = call(
         url, "/chat", {"question": "When is the midterm?", "course_id": course}, headers_a
     )
-    answer = body.get("answer", "") if isinstance(body, dict) else ""
+    answer = plain(body.get("answer", "") if isinstance(body, dict) else "")
     checks.check("answer cites the right date", "March 11" in answer, answer[:70])
+
+    if args.quick:
+        return report(checks)
 
     print("\nOne student cannot see another's course")
     call(
@@ -134,7 +164,7 @@ def main() -> int:
     status, body = call(
         url, "/chat", {"question": "When is the midterm?", "course_id": course}, headers_b
     )
-    answer_b = body.get("answer", "") if isinstance(body, dict) else ""
+    answer_b = plain(body.get("answer", "") if isinstance(body, dict) else "")
     checks.check(
         "same course id, different syllabus",
         "April 2" in answer_b and "March 11" not in answer_b,
@@ -156,7 +186,7 @@ def main() -> int:
         headers_a,
     )
     _, after = call(url, "/chat", {"question": GRADE_Q, "course_id": DEMO_BASE})
-    answer = after.get("answer", "") if isinstance(after, dict) else ""
+    answer = plain(after.get("answer", "") if isinstance(after, dict) else "")
     checks.check(
         "a visitor still sees the real sample",
         "dance" not in answer.lower(),
@@ -191,6 +221,10 @@ def main() -> int:
             f"resets {budget['resets_at'][:19]}"
         )
 
+    return report(checks)
+
+
+def report(checks) -> int:
     print()
     if checks.failures:
         print(f"{len(checks.failures)} check(s) failed: {', '.join(checks.failures)}")
