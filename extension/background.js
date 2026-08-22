@@ -306,6 +306,47 @@ async function ingestPdf(message) {
   }
 }
 
+// Downloading a course file has to happen here rather than in the page.
+//
+// Canvas answers /courses/x/files/y/download with a redirect to its own file
+// service, inst-fs-*.inscloudgate.net, and a content script is subject to the
+// same origin policy exactly like the page it runs in: host permissions do not
+// change that, by design. So the fetch throws "Failed to fetch" and every
+// attached syllabus reads as unreadable. A service worker with host permissions
+// is not subject to it, which is the whole reason this function is over here.
+//
+// The cookie goes with the request because the file belongs to the student and
+// Canvas will not hand it over otherwise.
+async function fetchCourseFile(url) {
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) {
+    return { success: false, error: `that file returned ${response.status}` };
+  }
+
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const header = String.fromCharCode.apply(null, bytes.subarray(0, 5));
+
+  // A preview URL answers with a page rather than a file, and sending that on
+  // would fail later as an unreadable document, which says nothing useful.
+  const isDocument = header === "%PDF-" || header.slice(0, 2) === "PK";
+  if (!isDocument) {
+    const type = (response.headers.get("content-type") || "").split(";")[0];
+    return {
+      success: false,
+      error: `that link gave back ${type || "something"} rather than a document`,
+    };
+  }
+
+  // Messages to and from a service worker are JSON, so the bytes travel as text.
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+
+  return { success: true, data: { base64: btoa(binary), bytes: bytes.length } };
+}
+
 // The calendar has to be fetched rather than linked. A plain download link
 // carries no headers, so the server would look in the shared namespace and find
 // nothing. The file comes back as text and the page turns it into a download.
@@ -359,6 +400,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     apiRequest("/ingest/text", "POST", ingestBody(message), message.canvasHost).then(
       sendResponse
     );
+    return true;
+  }
+
+  if (message.type === "FETCH_FILE") {
+    fetchCourseFile(message.url)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ success: false, error: String(err.message || err) }));
     return true;
   }
 

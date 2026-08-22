@@ -11,6 +11,8 @@
   "host_permissions": [
     "https://*.instructure.com/*",
     "https://canvas.asu.edu/*",
+    "https://*.instructuremedia.com/*",
+    "https://*.inscloudgate.net/*",
     "https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/*",
     "http://localhost:8000/*",
     "http://127.0.0.1:8000/*"

@@ -333,6 +333,36 @@ Run it as `node --test extension/tests/grades.test.js`. The directory form
 (`node --test extension/tests`) resolved oddly on Windows and reported a module
 not found.
 
+### Why the attached syllabus never actually downloaded (2026-08-22)
+
+The real reason, found by trying it on canvas.asu.edu rather than on the mock.
+
+**A content script is subject to CORS exactly like the page it runs in, and host
+permissions do not change that.** Chrome's own words: "Cross-origin requests are
+always treated as such in content scripts, even if the extension has host
+permissions." Only the service worker is exempt.
+
+Canvas answers `/courses/<id>/files/<id>/download?download_frd=1` with a **302 to
+its file service**, `inst-fs-iad-prod.inscloudgate.net`. So the fetch inside
+`content.js` follows a redirect to another origin and throws `TypeError: Failed
+to fetch`. Measured on a real course: `redirect: "manual"` returns
+`{status: 0, type: "opaqueredirect"}`, and drawing the same file into a canvas
+raises a tainted canvas error. Both prove the bytes are cross origin.
+
+This is why "when the syllabus is in a PDF, it can't read it" kept coming back
+while every fix looked correct against `scripts/mock_canvas.py`. The mock serves
+its files from its own origin, so the one thing that actually breaks is the one
+thing the mock cannot reproduce. **A mock that does not redirect cannot test a
+redirect.**
+
+The fix is `fetchCourseFile` in `background.js`, behind a `FETCH_FILE` message.
+`content.js` still tries directly first, because an instance that serves bytes
+without a redirect saves a round trip, and falls back to the worker otherwise.
+`host_permissions` gains `https://*.inscloudgate.net/*` and
+`https://*.instructuremedia.com/*`, because a redirect target needs permission
+of its own. A school on a different file host will fail until its host is added,
+which the message now says out loud rather than reporting a broken syllabus.
+
 ### Anything Canvas attaches gets read (2026-08-22)
 
 A real course attaches its syllabus as a **.docx**. `fetchPdfAsBase64` required

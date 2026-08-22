@@ -279,6 +279,22 @@
   }
 
   async function fetchFileAsBase64(url) {
+    // Canvas redirects a file download to its own file service on another
+    // domain, and a content script is subject to the same origin policy just
+    // like the page around it, host permissions or not. So this asks the
+    // service worker, which is not. The direct attempt stays first because it
+    // works on instances that serve the bytes without a redirect, and it saves
+    // a round trip when it does.
+    try {
+      return await fetchFileHere(url);
+    } catch (err) {
+      const viaWorker = await sendToBackground({ type: "FETCH_FILE", url });
+      if (viaWorker.success) return viaWorker.data.base64;
+      throw new Error(viaWorker.error || err.message);
+    }
+  }
+
+  async function fetchFileHere(url) {
     const resp = await fetch(url, { credentials: "same-origin" });
     if (!resp.ok) throw new Error(`file returned ${resp.status}`);
 
