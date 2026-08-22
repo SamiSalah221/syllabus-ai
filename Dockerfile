@@ -38,7 +38,7 @@ COPY requirements.txt .
 # already satisfied and leaves it alone.
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install --no-cache-dir -r requirements.txt \
-    && pip uninstall -y pytest pytest-asyncio pytest-cov coverage mypy ruff streamlit \
+    && pip uninstall -y pytest pytest-asyncio pytest-cov coverage mypy ruff \
     && pip cache purge || true
 
 COPY src/ ./src/

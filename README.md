@@ -41,7 +41,6 @@ so the first question may take a moment while it wakes up.
 flowchart TB
     subgraph clients [Ways in]
         ext[Chrome extension<br/>on Canvas pages]
-        ui[Streamlit app]
         web[Demo page]
     end
 
@@ -93,7 +92,7 @@ time. [DECISIONS.md](DECISIONS.md) explains why that beat mounting a disk.
 | Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` (local, CPU) |
 | LLM | Ollama locally, or any OpenAI compatible API (Groq, Gemini, OpenAI) |
 | Backend | FastAPI |
-| Frontend | Chrome Extension + Streamlit |
+| Frontend | Chrome extension (Manifest V3) |
 | CI/CD | GitHub Actions |
 | Container | Docker |
 
@@ -140,13 +139,11 @@ cp .env.example .env
 uvicorn src.api:app --reload
 ```
 
-### 5. Start the Streamlit UI (in a new terminal)
+### 5. Load the extension
 
-```bash
-streamlit run ui/app.py
-```
-
-### 6. Open http://localhost:8501
+Chrome, `chrome://extensions`, developer mode on, "Load unpacked", pick
+`extension/`. Open a Canvas course and the panel is there. There is no second
+interface to start: the extension is the interface.
 
 ## The Chrome extension
 
@@ -171,11 +168,20 @@ the button to turn it on there. Chrome asks once, for that site only.
 
 ### What happens on first open
 
-The panel reads the syllabus of the course you are on, or downloads it if the page
-links a PDF instead, and pulls the assignment due dates straight from Canvas.
-Then it answers questions, lists the dates, exports them as a calendar file, and
-fills in the grade calculator from your actual Canvas scores so you can see what
-you need on what is left.
+The panel reads the syllabus of the course you are on, and any files attached to
+that page, because instructors usually write a welcome and a schedule on the page
+and attach the document that answers everything else. The page text is kept
+alongside the file rather than replaced by it. Due dates come straight from
+Canvas. Then it answers questions, lists the dates, exports them as a calendar
+file, and fills in the grade calculator from your actual Canvas scores so you can
+see what you need on what is left.
+
+Once a course has been read, the refresh button asks why you are refreshing,
+because the two reasons want different work. A syllabus that changed just needs
+reading again. An answer that is missing needs every attachment opened, including
+the one nothing could have guessed was part of the syllabus. The deeper search is
+not the default, because it costs more time and more of the shared daily
+allowance.
 
 Your grades are read from Canvas and stay in your browser. They are never sent to
 the server or to the model: that arithmetic runs in the page.
@@ -203,27 +209,38 @@ docker-compose up --build
 ```
 
 - API: http://localhost:8000
-- UI: http://localhost:8501
 
 > Note: Ollama must be running on the host. The containers connect to it via `host.docker.internal:11434`.
 
 ### Without a Canvas account
 
-1. Start Ollama, the API, and the UI
-2. In the sidebar, choose "Upload or paste syllabus"
-3. Upload a syllabus PDF, or paste the text
-4. Ask away
+`scripts/mock_canvas.py` serves a fake Canvas on port 8100, with the bundled
+syllabi, weighted assignment groups and graded submissions. Point the extension
+at it and everything works with no school account:
+
+```bash
+python scripts/mock_canvas.py
+```
+
+Or post a syllabus straight to the API:
+
+```bash
+curl -X POST http://localhost:8000/ingest/text \
+  -H "Content-Type: application/json" \
+  -d '{"course_id": 1, "course_name": "CSE 310", "syllabus_text": "..."}'
+```
 
 ## API Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/health` | Health check |
+| GET | `/health` | Is the container up. Cheap, and not enough on its own |
+| GET | `/ready` | Does the model actually answer. 503 when it does not |
 | GET | `/metrics` | Request counts, error rate, latency percentiles |
 | GET | `/courses` | List Canvas courses, or the bundled ones in demo mode |
 | POST | `/ingest/{course_id}` | Ingest syllabus from Canvas |
 | POST | `/ingest/text` | Ingest pasted syllabus text |
-| POST | `/ingest/pdf` | Ingest a syllabus from an uploaded PDF |
+| POST | `/ingest/pdf` | Ingest one or more uploaded syllabus files, plus the page text |
 | GET | `/courses/{id}/summary` | Key dates, grading breakdown, policies |
 | GET | `/courses/{id}/deadlines.ics` | Every deadline as a calendar file |
 | POST | `/chat` | Ask a question, get the whole answer at once |
@@ -250,8 +267,9 @@ malformed date is rejected rather than quietly turned into a calendar entry in t
 wrong year. A reply that does not validate gets one retry with the error attached.
 
 - **Upload a PDF.** Most syllabi are handed out as PDFs, so Canvas is optional.
-  Rejects files over 10 MB or 100 pages, and says plainly when a PDF is a scan with
-  no text layer.
+  Several files can be sent at once, along with the text of the page they were
+  attached to. Rejects files over 10 MB or 100 pages, and says plainly when a PDF
+  is a scan with no text layer.
 - **Export every deadline.** `deadlines.ics` imports into Google Calendar, Apple
   Calendar, or Outlook. Event ids are stable, so re-importing an updated file updates
   the events instead of duplicating them.
@@ -341,7 +359,9 @@ have a "Final Exam: 30 percent" line and the retriever has to pick the right cou
 Generated answers are judged for whether every claim is supported by the retrieved
 context, whether the answer matches the expected one, and whether the model declines
 when the syllabus genuinely does not say. Measured over a 20 question sample spread
-evenly across categories, generating and judging with `llama-3.1-8b-instant`:
+evenly across categories, generating and judging with `llama-3.1-8b-instant`
+(retired by the provider on 2026-08-16, so these are a record of that run
+rather than of the model serving today):
 
 | Metric | Score |
 |---|---|
@@ -423,7 +443,7 @@ running this somewhere without a GPU. Groq has a free tier and is the default ho
 LLM_PROVIDER=openai_compat
 OPENAI_COMPAT_BASE_URL=https://api.groq.com/openai/v1
 OPENAI_COMPAT_API_KEY=your_key_here
-OPENAI_COMPAT_MODEL=llama-3.3-70b-versatile
+OPENAI_COMPAT_MODEL=openai/gpt-oss-120b
 ```
 
 The same settings work for Gemini or OpenAI: change the base URL, the key, and the
@@ -441,8 +461,8 @@ data: {"type": "token", "content": " final"}
 data: [DONE]
 ```
 
-The Streamlit UI and the Chrome extension both consume this and fall back to `/chat`
-if streaming is unavailable.
+The Chrome extension consumes this and falls back to `/chat` if streaming is
+unavailable.
 
 ## Getting a Canvas API Token
 
@@ -484,10 +504,9 @@ syllabus-ai/
 ├── evals/                  Golden set runner, metrics, LLM judge, thresholds
 ├── data/eval/              Five syllabi and 71 golden questions
 ├── extension/              Manifest V3 Chrome extension
-├── ui/app.py               Streamlit interface
 ├── static/index.html       Demo page, no build step
 ├── scripts/                Extension packaging, and a fake Canvas to test against
-├── tests/                  226 tests
+├── tests/                  pytest, with a coverage floor of 85 percent
 ├── docs/                   Deployment, store listing, privacy policy
 ├── DECISIONS.md            Why it is built this way, including what was removed
 └── CLAUDE.md               Notes for whoever works on this next

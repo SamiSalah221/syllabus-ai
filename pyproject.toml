@@ -54,7 +54,6 @@ module = [
     "slowapi.*",
     "pypdf.*",
     "bs4.*",
-    "streamlit.*",
 ]
 ignore_missing_imports = true
 follow_imports = "skip"

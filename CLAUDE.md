@@ -7,7 +7,7 @@ Guidance for Claude Code working in this repository.
 SyllabusAI: a RAG chatbot over Canvas LMS course syllabi. FastAPI backend, LangChain
 plus ChromaDB for retrieval, local sentence-transformer embeddings, Ollama for
 generation, a Manifest V3 Chrome extension that injects a chat widget into Canvas
-pages, and a Streamlit UI.
+pages. A Streamlit UI existed until 2026-08-21 and was retired: see DECISIONS.md.
 
 The 8 phase CV upgrade (measured retrieval, live demo, production polish) is complete;
 its plan is at `C:\Users\user\.claude\plans\look-into-the-current-vectorized-turing.md`.
@@ -25,7 +25,6 @@ resume asset; the story becomes real users rather than a demo link.
 ./.venv/Scripts/python.exe -m ruff check src/ tests/
 ./.venv/Scripts/python.exe -m pytest tests/ -q
 ./.venv/Scripts/python.exe -m uvicorn src.api:app --host 127.0.0.1 --port 8000
-./.venv/Scripts/python.exe -m streamlit run ui/app.py --server.port 8501 --server.headless true
 ```
 
 Both `ruff check` and `pytest` must pass before every commit.
@@ -263,7 +262,8 @@ it is needed again.
 
 ### The daily budget, and what it really buys (2026-08-05)
 
-Groq's free tier is 100,000 tokens a day for **everyone put together**. Measured
+Groq's free tier was 100,000 tokens a day for **everyone put together** when this
+was written; it is 200,000 on the gpt-oss models that replaced them. Measured
 against it: a chat turn costs roughly 1,700 estimated tokens and an extraction on a
 short syllabus a few hundred to 4,500 depending on length. So the honest capacity is
 tens of questions a day, not thousands. This caps at tens of active students, and the
@@ -376,7 +376,7 @@ U+202F, so anything already normalising with a regex is fine; plain `in` and
 
 Chroma defaults to squared L2. LangChain then picks `_euclidean_relevance_score_fn`,
 which computes `1 - distance / sqrt(2)` and returns **negative** relevance scores once
-the distance exceeds sqrt(2). The Streamlit UI and the extension both display these
+the distance exceeds sqrt(2). The extension displays these
 scores, so users saw "relevance: -0.166". It also emits a `UserWarning` on every query.
 
 Sentence-transformer embeddings are meant to be compared with cosine anyway.
@@ -493,7 +493,7 @@ of problem from the demo path.
 
 - The Groq free tier allows 100,000 tokens per day. A full 71 question e2e run needs
   roughly double that, since every question costs a generation plus a judging call.
-  Use `--limit` to judge a stratified sample, and prefer `llama-3.1-8b-instant` for
+  Use `--limit` to judge a stratified sample, and prefer `openai/gpt-oss-20b` for
   routine runs. e2e stops cleanly and keeps partial results when the quota runs out.
 
 ### Product features (Phase 4)
@@ -511,7 +511,8 @@ of problem from the demo path.
   a calendar entry in the wrong year.
 - Grade math lives in `src/grades.py` as pure functions and is not clamped.
   A needed score above 100 or below 0 is the honest answer, and the UI phrases it.
-- Streamlit number inputs need focus, the native setter, input and change events,
+- (Retired with the Streamlit UI, kept because the technique generalises.)
+  Streamlit number inputs need focus, the native setter, input and change events,
   Enter, and blur before Python sees the value. Fewer events than that silently do
   nothing. Verified live: the UI matched the unit tests exactly (85.6 current,
   47.1 locked in, 95.3 needed).
@@ -590,7 +591,8 @@ zero. The Groq key is a Container Apps secret.
 
 ### Verification notes
 
-- Streamlit renders its radios and buttons as hidden inputs behind styled labels.
+- (Retired with the Streamlit UI, kept because the technique generalises.)
+  Streamlit renders its radios and buttons as hidden inputs behind styled labels.
   Playwright clicks time out waiting for stability. Click through
   `browser_evaluate` instead, finding the element by text and calling `.click()`.
 - Playwright's `fill()` does **not** work on Streamlit inputs. It sets the DOM value,
@@ -625,8 +627,9 @@ zero. The Groq key is a Container Apps secret.
 - In SSE, retrieval runs before the response body starts so its failures are real
   HTTP errors. Once tokens flow the status is already sent, so later failures are
   delivered as `{"type": "error"}` events. Clients must handle both.
-- Groq serves `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` among others.
-  Check `GET /openai/v1/models` before assuming a model id still exists.
+- Groq served `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` until
+  2026-08-16. Check `GET /openai/v1/models` before assuming a model id still
+  exists: that assumption is exactly what took the deployment down.
 
 ## Conventions
 

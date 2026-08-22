@@ -15,17 +15,3 @@ services:
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  ui:
-    build:
-      context: .
-      # The root Dockerfile builds the read only hosted demo. Local development
-      # wants the whole app against a local model, which is this one.
-      dockerfile: Dockerfile.local
-    command: streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0
-    ports:
-      - "8501:8501"
-    depends_on:
-      - api
-    environment:
-      - API_URL=http://api:8000

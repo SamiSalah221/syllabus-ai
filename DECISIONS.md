@@ -213,6 +213,30 @@ exams described only in prose, holidays, the withdrawal deadline. Anything that 
 an unambiguous ISO date is dropped rather than interpreted, on the same principle the
 calendar already followed: a date in the wrong year is worse than a missing one.
 
+## The second interface was retired (2026-08-21)
+
+There were two ways in: the Chrome extension on a Canvas page, and a Streamlit
+app on localhost. The extension is the product. The Streamlit app was how the
+project was demonstrated before the extension existed, and it kept the name of a
+first class interface long after it had stopped being one.
+
+It was also broken, and had been since the file upload endpoint learned to take
+several files: it posted `file=` where the API had moved to `files=`, so every
+upload came back a 422. Nothing caught it. `ui/` was outside both gates, so ruff
+never linted it, mypy never checked it, and no test imported it. The production
+image had been uninstalling Streamlit and excluding the directory for months,
+which is a fair summary of how much it was needed.
+
+Two interfaces also meant two grade calculators, two ways to be wrong about a
+weighted average, and a README describing a setup step that led somewhere worse
+than the extension. It is moved to `.trash/` rather than deleted, along with the
+`ui` service in docker compose, the dependency, the mypy override, and the
+pointer the API handed out at its root.
+
+`src/grades.py` stays. It has no runtime caller now, and it is the reference the
+extension's arithmetic is checked against: the same cases, in a language with a
+test runner that already runs in CI.
+
 ## What production would need
 
 Named here so it is clear these are known, not overlooked.

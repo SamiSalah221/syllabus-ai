@@ -90,7 +90,7 @@ one delay a visitor actually notices. Installing torch from the PyTorch CPU inde
 first, so the later resolve sees it satisfied, removed 2463 MB.
 
 The test and lint tooling is uninstalled in the same layer, since a running demo has
-no use for pytest, mypy, ruff, or streamlit.
+no use for pytest, mypy, or ruff.
 
 ## Cold starts
 

@@ -167,7 +167,7 @@ def tenant_context(
     """The namespace this request reads and writes in.
 
     Outside hosted mode this is always the single shared namespace, so local
-    development and the Streamlit app never have to send a header.
+    development and the evaluation harness never have to send a header.
     """
     return resolve_tenant(x_install_id, x_canvas_host)
 
@@ -668,11 +668,7 @@ def root():
     return {
         "service": "SyllabusAI",
         "mode": "local",
-        "hint": (
-            "This is the API. The interfaces are the Chrome extension and the "
-            "Streamlit app."
-        ),
-        "streamlit_ui": "http://localhost:8501",
+        "hint": "This is the API. The interface is the Chrome extension.",
         "api_docs": "/docs",
         "health": "/health",
         "metrics": "/metrics",

@@ -35,7 +35,7 @@ from src.config import (
 logger = logging.getLogger(__name__)
 
 # The namespace everything used before tenancy existed: local development, the
-# evaluation harness, the Streamlit app, and the bundled demo courses. It keeps
+# evaluation harness and the bundled demo courses. It keeps
 # the original collection and file names so none of that had to be re-ingested.
 DEFAULT_TENANT = "local"
 
@@ -96,7 +96,7 @@ def resolve_tenant(install_id: str | None, canvas_host: str | None) -> TenantCon
     """Work out the namespace for a request from its headers.
 
     Outside hosted mode there is only one namespace, so local development, the
-    Streamlit app, and the evaluation harness behave exactly as they did before
+    and the evaluation harness behave exactly as they did before
     tenancy existed. In hosted mode a request without a usable install id can
     still read the demo courses, which is what the public demo page does.
     """

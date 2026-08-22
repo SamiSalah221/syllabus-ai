@@ -35,7 +35,7 @@ def rerank(question: str, documents: list[Document], k: int) -> list[tuple[Docum
     """Score each chunk against the question directly and take the best k.
 
     Scores are passed through a sigmoid so they read as a 0 to 1 relevance, which
-    is what the Streamlit UI and the extension display.
+    is what the extension displays.
     """
     if not documents:
         return []

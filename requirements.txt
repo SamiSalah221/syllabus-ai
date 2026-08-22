@@ -31,7 +31,6 @@ python-multipart==0.0.32
 slowapi==0.1.10
 
 # Frontend
-streamlit==1.54.0
 requests==2.32.5
 
 # Document Processing

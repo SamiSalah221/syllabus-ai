@@ -23,7 +23,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Lint with ruff
-        run: ruff check src/ tests/ evals/
+        run: ruff check src/ tests/ evals/ scripts/
 
       - name: Type check with mypy
         run: mypy

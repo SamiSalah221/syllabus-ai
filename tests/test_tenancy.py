@@ -55,7 +55,7 @@ def test_valid_install_id_requires_a_uuid():
 
 
 def test_resolve_tenant_outside_hosted_mode_is_always_shared():
-    """Local development, Streamlit, and the evals never send a header."""
+    """Local development and the evals never send a header."""
     with patch("src.tenancy.HOSTED_MODE", False):
         context = resolve_tenant(INSTALL_A, "canvas.asu.edu")
 
