@@ -1176,6 +1176,13 @@
             cached.summary
           );
 
+    // A syllabus page with a line of text and an attachment that would not open
+    // used to report success: the page text counted as "we got something", so
+    // the student was told it was ready while the document holding every answer
+    // had been dropped. MAT 265 has 38 characters on the page and its whole
+    // syllabus in a PDF.
+    const lostTheFile = pdfProblem && pdfs.length === 0;
+
     if (result.success) {
       isIngested = true;
       saveCache({
@@ -1202,6 +1209,13 @@
             ? "Ready for questions. You have read a lot of syllabi today, so the dates and grading table for this one will have to wait until tomorrow."
             : "Ready for questions. SyllabusAI is at its limit for today, so the dates and grading table for this one will fill in tomorrow."
         );
+      } else if (lostTheFile) {
+        // Deliberately not cleared after a few seconds: this one needs reading.
+        setStatus(
+          "error",
+          `Only the text on the page was read. The attached syllabus would not open (${pdfProblem}).`
+        );
+        showRetry();
       } else {
         setStatus("success", "Ready. Ask anything about this course.");
         setTimeout(() => setStatus("hidden", ""), 3000);

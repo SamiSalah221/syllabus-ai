@@ -11,6 +11,7 @@
   "host_permissions": [
     "https://*.instructure.com/*",
     "https://canvas.asu.edu/*",
+    "https://instructure-uploads.s3.amazonaws.com/*",
     "https://*.instructuremedia.com/*",
     "https://*.inscloudgate.net/*",
     "https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/*",

@@ -363,6 +363,33 @@ without a redirect saves a round trip, and falls back to the worker otherwise.
 of its own. A school on a different file host will fail until its host is added,
 which the message now says out loud rather than reporting a broken syllabus.
 
+### One school, two file hosts (2026-08-22)
+
+Canvas does not serve course files from one place, and which one depends on when
+the course was created. Measured on canvas.asu.edu:
+
+| Course | File host |
+|---|---|
+| CSE 412, 2026 | `inst-fs-iad-prod.inscloudgate.net` |
+| MAT 265, 2023 | `instructure-uploads.s3.amazonaws.com` |
+
+So a worker fetch with permission for one still fails on the other, and the
+symptom is identical to having no fix at all. `host_permissions` lists both. A
+school on a third host fails until it is added, which is why the worker now names
+the host it could not reach instead of reporting a broken syllabus. The general
+answer is to request that origin at runtime through the optional `https://*/*`
+permission the manifest already declares, which is worth doing before the store
+listing goes out rather than widening the required permissions further.
+
+**A page with a little text and a file that will not open used to report success.**
+`ingestCurrentCourse` only complained when there was no page text at all, so
+MAT 265 (38 characters on the page, the whole syllabus in a PDF) said "Ready. Ask
+anything about this course" while the document holding every answer had been
+dropped. Verified by asking what the exams are worth: five sources came back, all
+of them Canvas assignments, none of them the syllabus. That is the shape of this
+bug, and the way to check for it is to ask a question only the attachment can
+answer rather than to watch the status line.
+
 ### Anything Canvas attaches gets read (2026-08-22)
 
 A real course attaches its syllabus as a **.docx**. `fetchPdfAsBase64` required

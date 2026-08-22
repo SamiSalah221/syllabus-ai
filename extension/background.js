@@ -318,7 +318,25 @@ async function ingestPdf(message) {
 // The cookie goes with the request because the file belongs to the student and
 // Canvas will not hand it over otherwise.
 async function fetchCourseFile(url) {
-  const response = await fetch(url, { credentials: "include" });
+  let response;
+  try {
+    response = await fetch(url, { credentials: "include" });
+  } catch (err) {
+    // A worker fetch fails this way when the redirect lands on a host this
+    // extension has no permission for. Naming the host is the difference
+    // between a fixable report and "it does not work".
+    let host = "that server";
+    try {
+      host = new URL(url).host;
+    } catch (ignored) {
+      host = "that server";
+    }
+    return {
+      success: false,
+      error: `could not reach ${host} for that file (${err.message || err})`,
+    };
+  }
+
   if (!response.ok) {
     return { success: false, error: `that file returned ${response.status}` };
   }
