@@ -30,9 +30,10 @@ from src.config import (
 from src.extraction import CourseSummary, load_summary
 from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
-from src.llm import LLMProvider, build_provider_with_key
+from src.llm import LLMProvider, build_provider_with_key, check_configured_model
 from src.observability import metrics
 from src.pdf import PdfTooLarge, PdfUnreadable, extract_text
+from src.readiness import readiness
 from src.retrieval import RetrievedChunk, has_course_data
 from src.tenancy import (
     TenantContext,
@@ -72,6 +73,13 @@ conversations: OrderedDict[str, ConversationState] = OrderedDict()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     preload_demo_courses()
+    # Says loudly at boot when the configured model is not one the provider
+    # serves. The deployment ran for five days on a retired model without a
+    # single line in the log that named the cause.
+    try:
+        check_configured_model()
+    except Exception:
+        logger.exception("Could not check the configured model")
     yield
 
 
@@ -310,7 +318,26 @@ class IngestTextRequest(BaseModel):
 
 @app.get("/health")
 def health_check():
+    """Is the container up. Deliberately cheap, and deliberately not enough.
+
+    The extension wakes the server with this and the popup polls it, so it must
+    stay free. It is not a liveness check for the model: see /ready.
+    """
     return {"status": "healthy"}
+
+
+@app.get("/ready")
+def ready_check(response: Response):
+    """Will a question actually be answered right now.
+
+    503 when the provider will not generate, so a scheduled check or a load
+    balancer can tell the difference between a container that is up and a
+    deployment that works. The answer is cached, so calling this often is fine.
+    """
+    result = readiness()
+    if result.get("status") == "degraded":
+        response.status_code = 503
+    return result
 
 
 @app.get("/courses")

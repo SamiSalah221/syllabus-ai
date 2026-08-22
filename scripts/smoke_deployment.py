@@ -119,6 +119,15 @@ def main() -> int:
         print("\nNothing else can pass if it is not up. Stopping.")
         return 1
 
+    # Up is not the same as working. /health stayed 200 through five days of
+    # every question failing, because the model behind it had been retired.
+    status, body = call(url, "/ready", timeout=180)
+    state = body.get("status") if isinstance(body, dict) else str(body)
+    detail = str(body.get("model", "") if isinstance(body, dict) else "")
+    if state == "degraded" and isinstance(body, dict):
+        detail = f"{detail}: {str(body.get('error', ''))[:90]}"
+    checks.check("model answers", status == 200 and state in {"ready", "unchecked"}, detail)
+
     print("\nThe demo a visitor sees")
     status, _ = call(url, "/")
     checks.check("demo page", status == 200, f"http {status}")

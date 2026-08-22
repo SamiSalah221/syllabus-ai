@@ -337,6 +337,27 @@ unchanged (5 grade components totalling 100, 5 key dates on `cse310`).
 **`qwen/qwen3.6-27b` leaks its `<think>` block into `content`** and is unusable
 here without a stripper.
 
+### Knowing the deployment is broken without being told by a user (2026-08-21)
+
+`/health` is the app answering about itself and stayed 200 through five days of
+every question failing. `/ready` runs a real two token generation instead and
+returns 503 with the provider's own error when it fails. Verified by pointing a
+local server at the retired model: `/health` 200, `/ready` 503 naming
+`model_not_found`, and the startup log carrying
+`Configured model ... is not served by ...`. With the fallback list left at its
+default the same server returns `{"status": "ready", "model": "openai/gpt-oss-20b"}`,
+which is the whole point: a retirement degrades instead of stopping.
+
+The probe is cached for `READY_TTL_SECONDS` (default 600). Without a cache a
+public readiness endpoint is a way for anyone to spend the daily budget two
+tokens at a time. `/health` deliberately stays free of the provider, because the
+extension wakes the server with it on every first open.
+
+`.github/workflows/smoke.yml` runs `scripts/smoke_deployment.py --quick` every
+six hours and on demand. A failure emails the last committer. The scheduled form
+is the quick one because five demo questions every six hours is real budget:
+what it proves is that the model answers at all.
+
 ### Models write dates with typographic spaces (2026-08-21)
 
 gpt-oss writes "March 11, 2026" with U+202F, a narrow no-break space, between the

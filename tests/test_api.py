@@ -343,3 +343,96 @@ def test_ingest_text(mock_ingest):
     )
     assert response.status_code == 200
     assert response.json()["chunks_created"] == 5
+
+
+def test_ready_is_unchecked_when_no_cloud_provider_is_configured():
+    """Locally the provider is a laptop, and a probe that loads a model is worse."""
+    import src.readiness
+
+    src.readiness.reset()
+    response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "unchecked"
+
+
+def test_ready_reports_the_model_that_answered():
+    import src.readiness
+
+    src.readiness.reset()
+    provider = MagicMock(model="openai/gpt-oss-120b")
+    provider.chat.return_value = "OK"
+
+    with patch("src.readiness._probe_applies", return_value=True):
+        with patch("src.readiness.get_provider", return_value=provider):
+            response = client.get("/ready")
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "ready"
+    assert body["model"] == "openai/gpt-oss-120b"
+    src.readiness.reset()
+
+
+def test_ready_is_503_when_the_model_will_not_answer():
+    """The five day outage looked healthy. This is the check that would not have."""
+    import src.readiness
+
+    src.readiness.reset()
+    provider = MagicMock(model="llama-3.3-70b-versatile")
+    provider.chat.side_effect = RuntimeError("model_not_found")
+
+    with patch("src.readiness._probe_applies", return_value=True):
+        with patch("src.readiness.get_provider", return_value=provider):
+            response = client.get("/ready")
+
+    body = response.json()
+    assert response.status_code == 503
+    assert body["status"] == "degraded"
+    assert "model_not_found" in body["error"]
+    src.readiness.reset()
+
+
+def test_ready_does_not_ask_the_provider_again_inside_the_cache_window():
+    """Otherwise anyone outside could spend the daily budget two tokens at a time."""
+    import src.readiness
+
+    src.readiness.reset()
+    provider = MagicMock(model="openai/gpt-oss-120b")
+    provider.chat.return_value = "OK"
+
+    with patch("src.readiness._probe_applies", return_value=True):
+        with patch("src.readiness.get_provider", return_value=provider):
+            client.get("/ready")
+            client.get("/ready")
+            client.get("/ready")
+
+    assert provider.chat.call_count == 1
+    src.readiness.reset()
+
+
+def test_a_stale_readiness_answer_is_re_checked_after_the_window():
+    import src.readiness
+
+    src.readiness.reset()
+    provider = MagicMock(model="openai/gpt-oss-120b")
+    provider.chat.return_value = "OK"
+
+    with patch("src.readiness._probe_applies", return_value=True):
+        with patch("src.readiness.get_provider", return_value=provider):
+            src.readiness.readiness()
+            with patch("src.readiness.READY_TTL_SECONDS", 0):
+                src.readiness.readiness()
+
+    assert provider.chat.call_count == 2
+    src.readiness.reset()
+
+
+def test_health_stays_free_of_the_provider():
+    """The extension wakes the server with this on every first open."""
+    provider = MagicMock()
+
+    with patch("src.readiness.get_provider", return_value=provider):
+        assert client.get("/health").status_code == 200
+
+    provider.chat.assert_not_called()

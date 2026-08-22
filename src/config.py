@@ -140,6 +140,11 @@ INSTALL_DAILY_CHATS = int(os.getenv("INSTALL_DAILY_CHATS", "15"))
 # what actually protects the key; this only stops one browser looping.
 INSTALL_DAILY_INGESTS = int(os.getenv("INSTALL_DAILY_INGESTS", "25"))
 
+# How long a readiness answer is trusted. /ready runs a real generation, which is
+# the only thing that would have caught the retired model, so it has to be cheap
+# to call often and impossible to use as a way to spend the budget.
+READY_TTL_SECONDS = int(os.getenv("READY_TTL_SECONDS", "600"))
+
 # Rate limiting. Off by default so local development is never throttled, and on
 # for the hosted demo where the API key is the operator's.
 RATE_LIMIT_ENABLED = _flag("RATE_LIMIT_ENABLED", DEMO_MODE or HOSTED_MODE)

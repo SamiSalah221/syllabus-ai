@@ -207,6 +207,59 @@ curl https://<hostname>/courses
 `/courses` should list five courses. An empty list means the syllabi did not make it
 into the image: confirm `data/eval/syllabi/` was copied.
 
+## Knowing when it breaks
+
+The deployment answered nothing from 2026-08-16 to 2026-08-21 and nobody knew.
+The provider had retired the model, `/health` kept returning 200 because it is
+the app talking about itself, and the smoke check only runs when a person runs
+it. Two things exist now so that cannot repeat quietly.
+
+**`GET /ready` runs a real generation.** It asks the model for two characters
+and returns 503 when that fails, with the provider's own error in the body:
+
+```bash
+curl -s https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io/ready
+{"status":"ready","model":"openai/gpt-oss-120b","took_ms":1265,"answer":"OK"}
+```
+
+The answer is cached for `READY_TTL_SECONDS` (default 600), so calling it often
+is free and nobody outside can spend the daily budget two tokens at a time.
+`/health` stays cheap and untouched, because the extension wakes the server with
+it on every first open.
+
+**`.github/workflows/smoke.yml` runs every six hours.** It runs
+`scripts/smoke_deployment.py --quick`, which asks whether the site is up,
+whether the model answers, and whether one real ingestion and question work end
+to end. A failure fails the workflow, and GitHub emails the last committer.
+Run the whole set by hand from the Actions tab with the `full` input, or:
+
+```bash
+python scripts/smoke_deployment.py            # everything
+python scripts/smoke_deployment.py --quick    # what the schedule runs
+```
+
+When the email arrives, in order:
+
+1. `curl <url>/ready`. A `degraded` status names the provider's error.
+2. If it says the model does not exist, the provider retired it. Check
+   <https://console.groq.com/docs/deprecations>, pick the replacement, and set
+   it without a rebuild:
+
+   ```bash
+   az containerapp update --name syllabusai --resource-group syllabusai \
+     --set-env-vars OPENAI_COMPAT_MODEL=<new model> --revision-suffix model-<date>
+   ```
+
+   The container also carries `OPENAI_COMPAT_MODEL_FALLBACKS`, so a retirement
+   degrades to a smaller model on its own rather than failing. The email is then
+   telling you to choose deliberately, not that questions have stopped.
+3. If it says the key is invalid, rotate it in the Groq console, then
+   `az containerapp secret set --name syllabusai --resource-group syllabusai
+   --secrets groq-key=<new>` followed by an `az containerapp update` with a new
+   `--revision-suffix`, because a secret only takes effect in a new revision.
+4. If `/health` itself times out, the container is cold. That is normal and
+   takes about 40 seconds; the smoke script waits.
+
 ## Alternatives
 
 | Host | Free? | Notes |

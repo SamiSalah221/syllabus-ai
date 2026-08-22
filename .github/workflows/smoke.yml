@@ -1,0 +1,43 @@
+name: Deployment smoke
+
+# The deployment answered nothing for five days and looked healthy the whole
+# time, because the only check that would have caught it was one a person had to
+# remember to run. This runs it whether anyone remembers or not: a failure here
+# emails whoever pushed last, which is the point.
+on:
+  schedule:
+    # Every six hours. Often enough that a dead model is a morning problem
+    # rather than a week, rare enough that the questions it asks are a rounding
+    # error against the daily budget.
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run every check, not just the quick ones"
+        type: boolean
+        default: false
+      url:
+        description: "Deployment to check"
+        type: string
+        default: "https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # The script is standard library only on purpose: it checks the deployment
+      # from the outside, so it must not need the deployment's dependencies.
+      - name: Check the deployment
+        run: |
+          python scripts/smoke_deployment.py \
+            --url "${{ inputs.url || 'https://syllabusai.ashysea-cd07056c.eastus.azurecontainerapps.io' }}" \
+            ${{ (inputs.full && ' ') || '--quick' }}
