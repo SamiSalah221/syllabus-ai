@@ -230,6 +230,21 @@ async function streamChat(port, message) {
 // Plenty of courses have a syllabus page that is one link to a PDF. The page
 // downloads the file with the student's own session and hands the bytes over as
 // text, since messages to a worker are JSON.
+// What the first bytes say the file is. The server decides for itself, but a
+// blob that claims to be a PDF when it is a Word document is a confusing thing
+// to send, and the name matters when a failure has to be explained.
+function describeBytes(bytes) {
+  const header = String.fromCharCode.apply(null, bytes.subarray(0, 5));
+  if (header === "%PDF-") return { type: "application/pdf", extension: "pdf" };
+  if (header.slice(0, 2) === "PK") {
+    return {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      extension: "docx",
+    };
+  }
+  return { type: "application/octet-stream", extension: "bin" };
+}
+
 async function ingestPdf(message) {
   const { backendUrl } = await getSettings();
 
@@ -239,15 +254,22 @@ async function ingestPdf(message) {
     form.append("course_name", message.courseName);
     // The page usually says something the attachment does not, so both go.
     form.append("extra_text", message.pageText || "");
+    // Due dates read straight off Canvas, which beat any date a model finds in
+    // prose. These were dropped here for every file based course, so a syllabus
+    // that happened to be a PDF lost every real deadline it had.
+    if (message.assignments && message.assignments.length) {
+      form.append("assignments", JSON.stringify(message.assignments));
+    }
 
     (message.pdfList || []).forEach((encoded, index) => {
       const binary = atob(encoded);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const kind = describeBytes(bytes);
       form.append(
         "files",
-        new Blob([bytes], { type: "application/pdf" }),
-        `attachment-${index + 1}.pdf`
+        new Blob([bytes], { type: kind.type }),
+        `attachment-${index + 1}.${kind.extension}`
       );
     });
 
@@ -255,11 +277,23 @@ async function ingestPdf(message) {
     // FormData sets its own content type with the multipart boundary.
     delete headers["Content-Type"];
 
-    const response = await fetch(`${backendUrl}/ingest/pdf`, {
+    // An extension updates when Chrome decides to, and a server updates when it
+    // is deployed, so the two are never in step. A 404 here means this install
+    // is newer than the server it is talking to, which is a thing to survive
+    // rather than an error to show a student.
+    let response = await fetch(`${backendUrl}/ingest/files`, {
       method: "POST",
       headers,
       body: form,
     });
+
+    if (response.status === 404) {
+      response = await fetch(`${backendUrl}/ingest/pdf`, {
+        method: "POST",
+        headers,
+        body: form,
+      });
+    }
 
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -328,7 +362,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "INGEST_PDF") {
+  if (message.type === "INGEST_FILES" || message.type === "INGEST_PDF") {
     ingestPdf(message).then(sendResponse);
     return true;
   }

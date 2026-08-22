@@ -173,35 +173,9 @@
         return [];
       }
 
-      return raw.map((group) => {
-        const assignments = group.assignments || [];
-        let earned = 0;
-        let possible = 0;
-        let graded = 0;
-
-        assignments.forEach((a) => {
-          const submission = a.submission;
-          const points = Number(a.points_possible);
-          // Only work that has actually been marked counts. Treating an ungraded
-          // assignment as a zero would tell a student in week three that they
-          // are failing.
-          if (!submission || submission.score === null || submission.score === undefined) return;
-          if (!points) return;
-
-          earned += Number(submission.score);
-          possible += points;
-          graded += 1;
-        });
-
-        return {
-          name: group.name,
-          weight: Number(group.group_weight) || 0,
-          earnedPercent: possible > 0 ? (earned / possible) * 100 : null,
-          graded,
-          total: assignments.length,
-          points: { earned, possible },
-        };
-      });
+      // Only marked work counts, and an instructor's drop rules are honoured,
+      // both of which live in lib/grades.js where they are tested.
+      return raw.map((group) => globalThis.SyllabusAI.grades.summariseGroup(group));
     } catch (err) {
       noteGradeProblem("assignment_groups", err);
       return [];
@@ -256,16 +230,20 @@
       const title = a.getAttribute("title") || "";
       const haystack = `${href} ${label} ${title}`.toLowerCase();
 
-      const isFile = /\/files\/\d+/.test(href) || /\.pdf(\?|$)/i.test(href);
+      const isFile =
+        /\/files\/\d+/.test(href) || /\.(pdf|docx)(\?|$)/i.test(href);
       if (!isFile) return;
 
-      const looksLikePdf = /\.pdf/i.test(haystack);
+      // Word as well as PDF. A real course attaches its syllabus as a .docx,
+      // and while only PDFs counted, that course was answered from the one
+      // paragraph on the page.
+      const looksLikeDocument = /\.(pdf|docx)/i.test(haystack);
       const namedLikeSyllabus = /syllab|course info|greensheet|outline/i.test(haystack);
 
       // A normal read takes the document that announces itself as the syllabus.
       // A deeper search takes every attachment, because the grading policy is
       // often a separate file with a name nothing could have guessed.
-      if (!deep && !(looksLikePdf || namedLikeSyllabus)) return;
+      if (!deep && !(looksLikeDocument || namedLikeSyllabus)) return;
 
       const url = toDownloadUrl(href, courseId);
       if (seen.has(url)) return;
@@ -300,7 +278,7 @@
     ).href;
   }
 
-  async function fetchPdfAsBase64(url) {
+  async function fetchFileAsBase64(url) {
     const resp = await fetch(url, { credentials: "same-origin" });
     if (!resp.ok) throw new Error(`file returned ${resp.status}`);
 
@@ -308,12 +286,14 @@
     const buffer = await resp.arrayBuffer();
 
     // Canvas answers a preview URL with a page rather than a file, and sending
-    // that on would fail later as an unreadable PDF, which says nothing useful.
-    // Check the first bytes, since a proxy can get the content type wrong.
+    // that on would fail later as an unreadable document, which says nothing
+    // useful. Check the first bytes, since a proxy can get the type wrong.
+    // %PDF- is a PDF; PK is a zip, which is what a .docx is.
     const header = new TextDecoder().decode(new Uint8Array(buffer, 0, 5));
-    if (header !== "%PDF-") {
+    const isDocument = header === "%PDF-" || header.slice(0, 2) === "PK";
+    if (!isDocument) {
       throw new Error(
-        `that link gave back ${type.split(";")[0] || "something"} rather than a PDF`
+        `that link gave back ${type.split(";")[0] || "something"} rather than a document`
       );
     }
 
@@ -420,9 +400,9 @@
     });
   }
 
-  async function apiIngestPdf(courseId, courseName, pdfList, pageText, assignments) {
+  async function apiIngestFiles(courseId, courseName, pdfList, pageText, assignments) {
     return sendToBackground({
-      type: "INGEST_PDF",
+      type: "INGEST_FILES",
       courseId: parseInt(courseId),
       courseName,
       pdfList,
@@ -584,7 +564,7 @@
 
     if (result.success) {
       factsLoaded = true;
-      saveCache({ summary: result.data });
+      saveCache({ summary: result.data, extraction: "extracted" });
       renderFacts(panel, result.data);
       return;
     }
@@ -597,8 +577,48 @@
       return;
     }
 
-    panel.textContent =
-      "No course facts yet. Open the chat tab so the syllabus gets read first.";
+    renderNoFacts(panel);
+  }
+
+  // What to say when there are no facts. Saying "open the chat tab so the
+  // syllabus gets read" was wrong for the case that actually happens: the
+  // syllabus was read, and pulling the dates and the grading table out of it is
+  // what did not work. The ingest response says which of those it was.
+  function renderNoFacts(panel) {
+    panel.textContent = "";
+
+    const message = document.createElement("p");
+    message.className = "syllabusai-fact";
+    const offerRetry = cached.extraction === "failed" || !cached.extraction;
+
+    if (cached.extraction === "failed") {
+      message.textContent =
+        "SyllabusAI read this syllabus but could not pull the dates and grading " +
+        "table out of it. That usually means they are in a table or a picture it " +
+        "could not follow.";
+    } else if (cached.extraction === "deferred_install_quota") {
+      message.textContent =
+        "You have read a lot of syllabi today, so the dates and grading table " +
+        "for this one will fill in tomorrow. Questions still work.";
+    } else if (cached.extraction === "deferred_global_budget") {
+      message.textContent =
+        "SyllabusAI is at its limit for today, so the dates and grading table " +
+        "will fill in tomorrow. Questions still work.";
+    } else if (!isIngested) {
+      message.textContent = "This course has not been read yet.";
+    } else {
+      message.textContent = "No dates or grading table were found in this syllabus.";
+    }
+
+    panel.appendChild(message);
+
+    if (offerRetry) {
+      const button = document.createElement("button");
+      button.className = "syllabusai-retry";
+      button.textContent = "Try reading it again";
+      button.addEventListener("click", () => reingest(true));
+      panel.appendChild(button);
+    }
   }
 
   function renderFacts(panel, summary) {
@@ -708,41 +728,40 @@
   // out. Nothing is clamped. Needing 104 percent on the final is the honest
   // answer that a target is gone, and needing less than zero means it is safe.
 
+  // The arithmetic lives in lib/grades.js so it can be unit tested without a
+  // browser. These names keep the rest of this file reading the same.
+  const lib = (globalThis.SyllabusAI && globalThis.SyllabusAI.grades) || {};
+
+  function asLibRows(rows) {
+    return rows.map((r) => ({ ...r, earnedPercent: r.earned }));
+  }
+
   function currentGrade(rows) {
-    const graded = rows.filter((r) => r.earned !== null);
-    const weight = graded.reduce((sum, r) => sum + r.weight, 0);
-    if (weight <= 0) return null;
-    return graded.reduce((sum, r) => sum + r.earned * r.weight, 0) / weight;
+    return lib.currentGrade(asLibRows(rows));
   }
 
   function pointsLockedIn(rows) {
-    return rows
-      .filter((r) => r.earned !== null)
-      .reduce((sum, r) => sum + (r.earned * r.weight) / 100, 0);
+    return lib.pointsLockedIn(asLibRows(rows));
   }
 
   function remainingWeight(rows) {
-    return rows.filter((r) => r.earned === null).reduce((sum, r) => sum + r.weight, 0);
+    return lib.remainingWeight(asLibRows(rows));
   }
 
   function neededScore(rows, target) {
-    const remaining = remainingWeight(rows);
-    if (remaining <= 0) return null;
-    return ((target - pointsLockedIn(rows)) * 100) / remaining;
+    return lib.neededScore(asLibRows(rows), target);
   }
 
   function verdictFor(rows, target) {
-    const required = neededScore(rows, target);
-    if (required === null) return "Everything is graded, so this is your final result.";
-    if (required <= 0) return "Already secured, even with a zero on everything left.";
-    if (required > 100) return "Not reachable with the remaining work alone.";
-    return `You need ${required.toFixed(1)} percent on average across what is left.`;
+    return lib.verdictFor(asLibRows(rows), target);
   }
 
   let gradeRows = null;
   let targetGrade = 90;
   let gradeSource = "syllabus";
   let officialGrade = null;
+  // What Canvas said the weights added up to, when that was not 100.
+  let weightsWereScaled = null;
 
   async function loadGrades() {
     const panel = document.getElementById("syllabusai-grades");
@@ -759,16 +778,24 @@
 
     // Weighted grading: the categories and their weights come from Canvas, and
     // so do the scores. Nothing to type in.
-    const weighted = groups.filter((g) => g.weight > 0);
-    if (weighted.length > 0) {
+    //
+    // Weights are scaled to the ones actually in play, and groups holding no
+    // assignments are dropped. A real course (CSE 330) reports weights adding
+    // to 231.8 percent because of placeholder groups, and taking those at face
+    // value told the student they had 124.8 percent still to play for.
+    const normalised = globalThis.SyllabusAI.grades.normaliseRows(groups);
+    if (normalised.rows.length > 0) {
       gradeSource = "canvas";
-      gradeRows = weighted.map((g) => ({
+      weightsWereScaled = normalised.scaled ? normalised.listedTotal : null;
+      gradeRows = normalised.rows.map((g) => ({
         name: g.name,
         weight: g.weight,
+        rawWeight: g.rawWeight,
         earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
         fromCanvas: g.earnedPercent !== null,
         graded: g.graded,
         total: g.total,
+        dropped: g.dropped,
       }));
       renderGrades(panel);
       return;
@@ -780,6 +807,7 @@
     const totalPossible = groups.reduce((sum, g) => sum + g.points.possible, 0);
     if (withPoints.length > 0 && totalPossible > 0) {
       gradeSource = "canvas-points";
+      weightsWereScaled = null;
       gradeRows = withPoints.map((g) => ({
         name: g.name,
         weight: round1((g.points.possible / totalPossible) * 100),
@@ -803,6 +831,7 @@
     }
 
     gradeSource = "syllabus";
+    weightsWereScaled = null;
     gradeRows = grading.map((c) => ({
       name: c.name,
       weight: c.weight_percent,
@@ -885,7 +914,7 @@
 
       const label = document.createElement("span");
       label.className = "syllabusai-grade-name";
-      label.textContent = `${row.name} (${row.weight} percent)`;
+      label.textContent = `${row.name} (${round1(row.weight)} percent)`;
       // How much of the category is actually marked, so a high score on one of
       // eight assignments does not read as a settled result.
       if (row.total) {
@@ -996,7 +1025,7 @@
 
     const lines = [
       ["Where you stand", standing],
-      ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} of 100 points`],
+      ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} percent of your final grade`],
       ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`],
     ];
 
@@ -1014,6 +1043,17 @@
     verdict.className = "syllabusai-grade-verdict";
     verdict.textContent = verdictFor(gradeRows, targetGrade);
     result.appendChild(verdict);
+
+    // Without this the percentages look wrong to anyone comparing them with the
+    // weights Canvas shows in the sidebar.
+    if (weightsWereScaled) {
+      const note = document.createElement("p");
+      note.className = "syllabusai-grade-note";
+      note.textContent = `Canvas lists weights adding up to ${weightsWereScaled.toFixed(
+        1
+      )} percent, and categories with nothing in them yet. They are scaled the way Canvas scales them.`;
+      result.appendChild(note);
+    }
   }
 
   function togglePanel() {
@@ -1078,7 +1118,7 @@
 
         for (const file of attachments) {
           try {
-            pdfs.push(await fetchPdfAsBase64(file.url));
+            pdfs.push(await fetchFileAsBase64(file.url));
           } catch (err) {
             // One attachment that will not open must not lose the others, or
             // the page text, or the whole ingestion.
@@ -1110,7 +1150,7 @@
 
     const result =
       pdfs.length > 0
-        ? await apiIngestPdf(courseId, courseName, pdfs, syllabusText, assignments)
+        ? await apiIngestFiles(courseId, courseName, pdfs, syllabusText, assignments)
         : await apiIngest(
             courseId,
             courseName,
@@ -1131,6 +1171,8 @@
         courseName,
         assignments,
         summary: result.data.summary || cached.summary || null,
+        // Why the facts are or are not there, so the Facts tab can say.
+        extraction: result.data.extraction || null,
       });
       factsLoaded = false;
 

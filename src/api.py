@@ -27,12 +27,12 @@ from src.config import (
     MAX_SYLLABUS_CHARS,
     RATE_LIMIT_ENABLED,
 )
+from src.documents import DocumentTooLarge, DocumentUnreadable, extract_any
 from src.extraction import CourseSummary, load_summary
 from src.generation import ConversationState, generate_answer, generate_answer_stream
 from src.ingestion import ingest_course, ingest_from_text
 from src.llm import LLMProvider, build_provider_with_key, check_configured_model
 from src.observability import metrics
-from src.pdf import PdfTooLarge, PdfUnreadable, extract_text
 from src.readiness import readiness
 from src.retrieval import RetrievedChunk, has_course_data
 from src.tenancy import (
@@ -247,6 +247,29 @@ def _charge_or_refuse(caller: str, question: str, own_key: bool) -> int:
     return estimate
 
 
+def _extraction_allowed_for(
+    caller: str, course_id: int, text: str, summary: "CourseSummary | None"
+) -> tuple[bool, str]:
+    """Whether to spend a model call, for callers that are not a text ingest.
+
+    The file path used to skip this entirely: it neither checked the extraction
+    budget nor told the client what happened, so a course read from a PDF could
+    never say why its facts were missing.
+    """
+    if summary is not None:
+        return False, "reused"
+
+    if not HOSTED_MODE:
+        return True, "extracted"
+
+    denial = budget.check_extraction(caller, estimate_tokens(text))
+    if denial is not None:
+        logger.info(f"Extraction deferred for course {course_id}: {denial.code}")
+        return False, f"deferred_{denial.code}"
+
+    return True, "extracted"
+
+
 def _extraction_allowed(caller: str, body: "IngestTextRequest") -> tuple[bool, str]:
     """Whether to spend a model call pulling facts out of this syllabus.
 
@@ -386,14 +409,20 @@ def ingest_text(
         logger.exception("Text ingestion failed")
         raise HTTPException(status_code=500, detail="Ingestion failed")
 
+    stored = load_summary(body.course_id, tenant)
+    if summarize and stored is None:
+        # Decided before the call, so it said "extracted" even when nothing was.
+        extraction = "failed"
+
     return {
         "status": "success",
         "chunks_created": num_chunks,
         "extraction": extraction,
-        "summary": load_summary(body.course_id, tenant),
+        "summary": stored,
     }
 
 
+@app.post("/ingest/files")
 @app.post("/ingest/pdf")
 @limiter.limit(INGEST_RATE_LIMIT)
 async def ingest_pdf(
@@ -402,9 +431,17 @@ async def ingest_pdf(
     course_name: str = Form(...),
     files: list[UploadFile] = File(...),
     extra_text: str = Form(default=""),
+    assignments: str = Form(default=""),
     context: TenantContext = Depends(tenant_context),
 ):
-    """Ingest a syllabus from one or more uploaded PDFs.
+    """Ingest a syllabus from one or more uploaded files.
+
+    PDF and Word, decided by the bytes rather than the file name. A real course
+    attaches its syllabus as a .docx, and while this only read PDFs that course
+    was answered from the one paragraph on the page.
+
+    Still answers on /ingest/pdf, because an extension that has not been updated
+    yet is still asking for it.
 
     More than one because a course can attach a syllabus, a schedule, and a
     grading policy as separate files, and the answer a student wants is as
@@ -426,8 +463,8 @@ async def ingest_pdf(
     for upload in files:
         data = await upload.read()
         try:
-            parts.append(extract_text(data))
-        except (PdfTooLarge, PdfUnreadable) as e:
+            parts.append(extract_any(data, upload.filename or ""))
+        except (DocumentTooLarge, DocumentUnreadable) as e:
             # One unreadable attachment should not lose the others.
             failures.append(f"{upload.filename}: {e}")
 
@@ -443,11 +480,41 @@ async def ingest_pdf(
 
     text = "\n\n".join(parts)
 
+    # Dates scraped off the Canvas page, which beat anything a model reads out of
+    # prose. The worker used to drop these for every file based course, so a PDF
+    # syllabus lost every real due date it had.
+    scraped: list[dict] = []
+    if assignments.strip():
+        try:
+            parsed = json.loads(assignments)
+            if isinstance(parsed, list):
+                scraped = [row for row in parsed if isinstance(row, dict)][:200]
+        except json.JSONDecodeError:
+            logger.warning(f"Ignoring unparseable assignments for course {course_id}")
+
+    summarize, extraction = _extraction_allowed_for(
+        caller_key(request, context), course_id, text, None
+    )
+
     try:
-        num_chunks = ingest_from_text(course_id, course_name, text, tenant=tenant)
+        num_chunks = ingest_from_text(
+            course_id,
+            course_name,
+            text,
+            summarize=summarize,
+            tenant=tenant,
+            assignments=scraped,
+        )
     except Exception:
-        logger.exception(f"PDF ingestion failed for course {course_id}")
+        logger.exception(f"File ingestion failed for course {course_id}")
         raise HTTPException(status_code=500, detail="Ingestion failed")
+
+    stored = load_summary(course_id, tenant)
+    if summarize and stored is None:
+        # The syllabus was read; pulling the facts out of it is what failed. The
+        # client used to be told to open the chat tab so the syllabus would get
+        # read, which is advice about a thing that already happened.
+        extraction = "failed"
 
     return {
         "status": "success",
@@ -455,10 +522,11 @@ async def ingest_pdf(
         "characters_extracted": len(text),
         "files_read": len(parts) - (1 if extra_text.strip() else 0),
         "files_failed": failures,
+        "extraction": extraction,
         # Returned so a client can cache what came out of the file and rebuild
-        # later without downloading and uploading the whole PDF again.
+        # later without downloading and uploading the whole file again.
         "text": text,
-        "summary": load_summary(course_id, tenant),
+        "summary": stored,
     }
 
 

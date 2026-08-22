@@ -172,7 +172,7 @@ def test_ingest_pdf_rejects_a_file_that_is_not_a_pdf():
 
     assert response.status_code == 400
     # This message describes the user's own file, so it is safe to show.
-    assert "could not be read" in response.json()["detail"]
+    assert "not a PDF or a Word document" in response.json()["detail"]
 
 
 @patch("src.api.load_summary")
@@ -436,3 +436,105 @@ def test_health_stays_free_of_the_provider():
         assert client.get("/health").status_code == 200
 
     provider.chat.assert_not_called()
+
+
+def test_a_word_syllabus_is_read_like_any_other_file():
+    """A real course attaches a .docx, and it used to be dropped in silence."""
+    from tests.test_documents import docx, paragraph, table
+
+    data = docx(
+        paragraph("CSE 330 Operating Systems")
+        + table([["Component", "Weight"], ["Projects", "40 percent"]])
+    )
+
+    with patch("src.api.ingest_from_text", return_value=4) as ingest:
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/files",
+                data={"course_id": 330, "course_name": "CSE 330"},
+                files={"files": ("syllabus.docx", data, "application/octet-stream")},
+            )
+
+    assert response.status_code == 200
+    assert response.json()["files_read"] == 1
+    text = ingest.call_args.args[2]
+    assert "CSE 330 Operating Systems" in text
+    assert "Projects\t40 percent" in text
+
+
+def test_the_old_pdf_route_still_answers():
+    """An extension that has not updated yet is still asking for /ingest/pdf."""
+    with patch("src.api.ingest_from_text", return_value=1):
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/pdf",
+                data={"course_id": 1, "course_name": "CSE 310"},
+                files={
+                    "files": ("syllabus.pdf", one_page_pdf("Midterm"), "application/pdf")
+                },
+            )
+
+    assert response.status_code == 200
+
+
+def test_canvas_due_dates_survive_a_file_ingest():
+    """The worker dropped these for every file course, losing every real date."""
+    import json as json_module
+
+    rows = [{"title": "Homework 1", "due_at": "2026-03-11T23:59:00Z"}]
+
+    with patch("src.api.ingest_from_text", return_value=2) as ingest:
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/files",
+                data={
+                    "course_id": 1,
+                    "course_name": "CSE 310",
+                    "assignments": json_module.dumps(rows),
+                },
+                files={"files": ("s.pdf", one_page_pdf("Anything"), "application/pdf")},
+            )
+
+    assert response.status_code == 200
+    assert ingest.call_args.kwargs["assignments"] == rows
+
+
+def test_unparseable_assignments_do_not_lose_the_whole_ingestion():
+    with patch("src.api.ingest_from_text", return_value=2) as ingest:
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/files",
+                data={"course_id": 1, "course_name": "CSE 310", "assignments": "{not json"},
+                files={"files": ("s.pdf", one_page_pdf("Anything"), "application/pdf")},
+            )
+
+    assert response.status_code == 200
+    assert ingest.call_args.kwargs["assignments"] == []
+
+
+def test_a_file_ingest_says_when_the_facts_could_not_be_pulled_out():
+    """The Facts tab used to say to open the chat tab so the syllabus gets read."""
+    with patch("src.api.ingest_from_text", return_value=3):
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/files",
+                data={"course_id": 1, "course_name": "CSE 310"},
+                files={"files": ("s.pdf", one_page_pdf("Anything"), "application/pdf")},
+            )
+
+    assert response.json()["extraction"] == "failed"
+
+
+def test_a_text_ingest_says_when_the_facts_could_not_be_pulled_out():
+    with patch("src.api.ingest_from_text", return_value=3):
+        with patch("src.api.load_summary", return_value=None):
+            response = client.post(
+                "/ingest/text",
+                json={
+                    "course_id": 1,
+                    "course_name": "CSE 310",
+                    "syllabus_text": "A syllabus with nothing a model can pull out.",
+                },
+            )
+
+    assert response.json()["extraction"] == "failed"

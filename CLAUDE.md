@@ -289,6 +289,93 @@ got its own answer (March 11 versus April 2), the third chat returned a structur
 429 with `retry_at`, facts and the .ics kept working while chat was refused, and the
 demo courses still answered with no headers at all.
 
+### Canvas weights do not add up to 100 (2026-08-22)
+
+Found on a real course. CSE 330 spring 2026 reports assignment group weights
+totalling **231.8 percent**: the instructor left five categories at 20 percent
+each with nothing in them, and set up three separate midterm sittings. Both
+`src/grades.py` and the copy in `content.js` assumed a whole grade is 100, so the
+panel said "Locked in: most of 100 points, Still to play for: 124.8 percent",
+which is not a sentence about anything.
+
+Canvas ignores categories holding no assignments and divides by the weight
+actually in play. `normaliseRows` (JS) and `normalize` (Python) now do the same.
+Two totals matter and they are different numbers: **listedTotal** is what Canvas
+prints in its sidebar, every category included, and is what the note quotes
+because it is the number a student can check. **rawTotal** is the in play total
+that is actually divided by. Quoting the second at a student looking at the first
+is worse than saying nothing.
+
+Also honoured now: `drop_lowest`, `drop_highest` and `never_drop` on a group.
+Lowest is by share of the assignment's own points, since work in one category is
+worth different amounts. Ignoring drop rules made the panel disagree with Canvas
+on exactly the courses a student is checking.
+
+Two display details that only appear once weights are scaled: category weights
+stop being round numbers, so they are rounded for display (4.670714619336758
+percent is not a thing to show anybody), and "Locked in: X of 100 points" became
+"X percent of your final grade", because after scaling the first phrasing is a
+claim about a denominator that no longer exists.
+
+`scripts/mock_canvas.py` course **330** reproduces the whole shape with the real
+weights, so this cannot regress quietly.
+
+### Extension JavaScript is testable now (2026-08-22)
+
+`extension/lib/grades.js` is a classic script assigned onto `globalThis.SyllabusAI`
+that also exports through `module.exports` when one exists, so Chrome loads it as
+a content script and `node --test` requires the same file. No bundler, no
+TypeScript, no build step. `manifest.json` lists it **before** content.js, and
+`scripts/package_extension.py` INCLUDE has to list it or the zip ships a panel
+that throws on every course page.
+
+Run it as `node --test extension/tests/grades.test.js`. The directory form
+(`node --test extension/tests`) resolved oddly on Windows and reported a module
+not found.
+
+### Anything Canvas attaches gets read (2026-08-22)
+
+A real course attaches its syllabus as a **.docx**. `fetchPdfAsBase64` required
+`%PDF-` and the endpoint used pypdf, so the file was dropped with a console
+warning and the course was answered from the one paragraph on the page.
+
+`src/documents.py` decides type by **magic bytes, never the file name**: an upload
+endpoint that trusts an extension is deciding how to parse untrusted input based
+on untrusted input. A .docx is a zip, so `sniff` looks inside for
+`word/document.xml`, because a .xlsx and a .pptx start with the same four bytes.
+Reading it is `zipfile` plus `xml.etree`, no new dependency in an image whose size
+is paid on every cold start. **Table rows are kept on one line with tabs between
+cells**, because a grading table read column by column is a list of numbers with
+nothing to attach them to, and that table is the whole reason for opening the
+file.
+
+The endpoint is `/ingest/files`, with `/ingest/pdf` still answering, because an
+extension updates when Chrome decides to and a server updates when it is
+deployed, so the two are never in step. The worker tries the new route and falls
+back on a 404 for the same reason.
+
+Two bugs found only by running it end to end, neither visible in any unit test:
+the worker never forwarded `assignments` on the file path, so every PDF or Word
+course silently lost its real Canvas due dates; and one assignment row without a
+`name` raised `KeyError` inside `_build_documents` and returned a 500 for the whole
+ingestion, which is now skipped instead.
+
+Verified live against a local server: a Word syllabus returned
+`files_read: 1, extraction: extracted`, a grading table of four components
+totalling 100, and four dates including one that came from the forwarded Canvas
+assignments rather than the document.
+
+### The Facts tab used to give advice about something that had already happened
+
+"No course facts yet. Open the chat tab so the syllabus gets read first" was
+shown in the one case that actually happens: the syllabus **was** read and
+extraction is what failed. Both ingest paths now return `extraction` as one of
+`extracted`, `reused`, `failed`, `deferred_install_quota` or
+`deferred_global_budget`, the client caches it, and the tab says which happened
+and offers to try again. `/ingest/text` used to decide this **before** calling the
+model, so it reported `extracted` even when nothing was; both paths now check
+whether a summary actually landed.
+
 ### The day the model was retired (2026-08-21)
 
 Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16,

@@ -23,6 +23,9 @@ PERMISSIONS_WITHOUT_AN_API = {"activeTab", "clipboardWrite", "unlimitedStorage"}
 INCLUDE = [
     "manifest.json",
     "background.js",
+    # Loaded before content.js by the manifest, and required by it. Shipping
+    # without this would leave the panel throwing on every course page.
+    "lib/grades.js",
     "content.js",
     "content.css",
     "popup.html",

@@ -31,7 +31,15 @@ def _build_documents(syllabus: SyllabusData) -> list[Document]:
         )
 
     for assignment in syllabus.assignments:
-        parts = [f"Assignment: {assignment['name']}"]
+        # A row with no name is not an assignment anybody can be told about, and
+        # one malformed row must not lose the syllabus it arrived with. Clients
+        # send these from a Canvas API that varies by instance, so this is a
+        # question of when rather than whether.
+        name = str(assignment.get("name") or assignment.get("title") or "").strip()
+        if not name:
+            continue
+
+        parts = [f"Assignment: {name}"]
         if assignment.get("due_at"):
             parts.append(f"Due: {assignment['due_at']}")
         if assignment.get("points_possible"):
@@ -45,7 +53,7 @@ def _build_documents(syllabus: SyllabusData) -> list[Document]:
                 metadata={
                     "course_id": syllabus.course_id,
                     "source_type": "assignment",
-                    "assignment_name": assignment["name"],
+                    "assignment_name": name,
                     "course_name": syllabus.course_name,
                 },
             )

@@ -3,7 +3,9 @@ import pytest
 from src.grades import (
     ScoredComponent,
     current_grade,
+    drop_lowest,
     needed_score,
+    normalize,
     points_locked_in,
     remaining_weight,
     summarize,
@@ -81,3 +83,79 @@ def test_summarize_handles_a_finished_course():
     result = summarize(components, 90)
     assert result["needed_score"] is None
     assert "final result" in result["verdict"].lower()
+
+
+def test_placeholder_categories_are_not_part_of_the_grade():
+    """CSE 330 had five empty 20 percent categories, so Canvas reported 231.8."""
+    components = [
+        ScoredComponent("Project 1", 5, 100, assignment_count=1),
+        ScoredComponent("Project 2", 10, 80, assignment_count=1),
+        ScoredComponent("Midterm", 24.75, 47.6, assignment_count=1),
+        ScoredComponent("Final", 24.3, 85.2, assignment_count=1),
+        ScoredComponent("SCAI Lessons", 20, None, assignment_count=0),
+        ScoredComponent("Advising", 20, None, assignment_count=0),
+        ScoredComponent("Career Plan", 20, None, assignment_count=0),
+        ScoredComponent("Finances", 20, None, assignment_count=0),
+        ScoredComponent("Academic Advising", 20, None, assignment_count=0),
+    ]
+
+    scaled = normalize(components)
+
+    assert len(scaled) == 4
+    assert abs(sum(c.weight_percent for c in scaled) - 100) < 1e-9
+
+    # Everything real is graded, so nothing is left to play for. The version
+    # without normalize said 124.8 percent was.
+    assert remaining_weight(scaled) == 0
+    assert needed_score(scaled, 90) is None
+
+    expected = (100 * 5 + 80 * 10 + 47.6 * 24.75 + 85.2 * 24.3) / 64.05
+    assert abs(current_grade(scaled) - expected) < 0.01
+    assert abs(points_locked_in(scaled) - expected) < 0.01
+
+
+def test_weights_that_already_add_to_100_are_untouched():
+    components = [
+        ScoredComponent("Exams", 60, 88, assignment_count=2),
+        ScoredComponent("Homework", 40, None, assignment_count=3),
+    ]
+
+    scaled = normalize(components)
+
+    assert [c.weight_percent for c in scaled] == [60, 40]
+
+
+def test_a_course_with_no_weights_normalizes_to_nothing_rather_than_dividing_by_zero():
+    assert normalize([ScoredComponent("Everything", 0, 90)]) == []
+
+
+def test_a_course_of_only_placeholders_still_reports_something():
+    """Better to scale the empty categories than to show a student nothing."""
+    scaled = normalize(
+        [
+            ScoredComponent("Not started", 30, None, assignment_count=0),
+            ScoredComponent("Also not started", 10, None, assignment_count=0),
+        ]
+    )
+
+    assert [round(c.weight_percent, 4) for c in scaled] == [75.0, 25.0]
+
+
+def test_the_lowest_score_is_dropped_when_the_instructor_said_so():
+    scores = [("a", 10, 10), ("b", 2, 10), ("c", 8, 10)]
+
+    kept = drop_lowest(scores, 1)
+
+    assert sorted(s[0] for s in kept) == ["a", "c"]
+
+
+def test_a_protected_assignment_is_never_the_one_dropped():
+    scores = [("a", 1, 10), ("b", 10, 10), ("c", 5, 10)]
+
+    kept = drop_lowest(scores, 1, never_drop={"a"})
+
+    assert sorted(s[0] for s in kept) == ["a", "b"]
+
+
+def test_dropping_more_than_exists_leaves_nothing_rather_than_raising():
+    assert drop_lowest([("a", 1, 10)], 5) == []

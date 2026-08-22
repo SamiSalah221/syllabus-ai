@@ -624,3 +624,13 @@
   color: #7a5c12;
   border-radius: 6px;
 }
+
+/* Why the percentages here are not the ones Canvas prints in its sidebar.
+   Canvas can report weights adding to more than 100, and empty categories, so
+   the panel scales them the way Canvas does and says that it did. */
+.syllabusai-grade-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #6b7280;
+}

@@ -79,3 +79,33 @@ def test_chunk_documents_long():
     assert len(chunks) > 1
     for chunk in chunks:
         assert len(chunk.page_content) <= 1200  # chunk_size + some tolerance
+
+
+def test_an_assignment_row_with_no_name_is_skipped_rather_than_fatal():
+    """One malformed row used to take down the whole ingestion with a 500."""
+    from src.ingestion import chunk_syllabus_text
+
+    chunks = chunk_syllabus_text(
+        1,
+        "CSE 310",
+        "A syllabus.",
+        assignments=[
+            {"due_at": "2026-03-11T23:59:00Z"},
+            {"name": "", "due_at": "2026-03-12T23:59:00Z"},
+            {"name": "Project 1", "due_at": "2026-02-10T23:59:00Z"},
+        ],
+    )
+
+    named = [c for c in chunks if c.metadata.get("source_type") == "assignment"]
+    assert [c.metadata["assignment_name"] for c in named] == ["Project 1"]
+
+
+def test_a_row_that_calls_its_name_a_title_is_still_understood():
+    from src.ingestion import chunk_syllabus_text
+
+    chunks = chunk_syllabus_text(
+        1, "CSE 310", "A syllabus.", assignments=[{"title": "Midterm", "due_at": None}]
+    )
+
+    named = [c for c in chunks if c.metadata.get("source_type") == "assignment"]
+    assert [c.metadata["assignment_name"] for c in named] == ["Midterm"]

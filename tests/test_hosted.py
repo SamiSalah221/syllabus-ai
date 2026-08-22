@@ -71,6 +71,15 @@ def hosted(tmp_path, monkeypatch):
     src.budget.budget.reset()
 
 
+def save_a_summary(course_id, course_name, syllabus_text, tenant="local"):
+    """Stand in for extraction: writes a real summary without a model call."""
+    from src.extraction import CourseSummary, save_summary
+
+    summary = CourseSummary(course_id=course_id, course_name=course_name)
+    save_summary(summary, tenant)
+    return summary
+
+
 def headers(install_id, host="canvas.asu.edu"):
     return {"X-Install-Id": install_id, "X-Canvas-Host": host}
 
@@ -387,7 +396,10 @@ def test_running_out_of_personal_ingests_is_reported_as_such(hosted):
 
     src.budget.budget.install_ingests = 1
 
-    with patch("src.ingestion._summarize", return_value=None):
+    # Extraction is stubbed to succeed rather than to return nothing, because
+    # "nothing came out" is now reported as a failure in its own right and would
+    # hide the quota answer this test is about.
+    with patch("src.ingestion._summarize", side_effect=save_a_summary):
         first = ingest(hosted, INSTALL_A, 4101, SYLLABUS_A)
         second = ingest(hosted, INSTALL_A, 4102, SYLLABUS_A)
 

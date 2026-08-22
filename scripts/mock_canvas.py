@@ -106,6 +106,82 @@ ENROLLMENT = [
     }
 ]
 
+# A course shaped like a real one that broke the calculator. CSE 330 at ASU
+# reports assignment group weights adding up to 231.8 percent, because the
+# instructor left five categories at 20 percent each with nothing in them and
+# set up three separate midterm sittings. Code that assumed weights add to 100
+# told the student they had "124.8 percent still to play for".
+#
+# The weights below are the real ones, so they total 231.8 exactly. The scores
+# are invented, because a fixture does not need anybody's real marks.
+def _group(gid, name, weight, scores=(), rules=None):
+    """One assignment group. scores is a list of (points_possible, score)."""
+    group = {
+        "id": gid,
+        "name": name,
+        "group_weight": weight,
+        "assignments": [
+            {
+                "id": gid * 100 + n,
+                "name": f"{name} {n + 1}",
+                "points_possible": possible,
+                "submission": {"score": score},
+            }
+            for n, (possible, score) in enumerate(scores)
+        ],
+    }
+    if rules:
+        group["rules"] = rules
+    return group
+
+
+WEIRD_WEIGHT_GROUPS = [
+    _group(101, "Project 1", 5, [(100, 100)]),
+    _group(102, "Project 2", 10, [(100, 80)]),
+    _group(103, "Project 3", 10, [(100, 95)]),
+    _group(104, "Project 4", 10, [(100, 90)]),
+    _group(105, "Project 5", 10, [(100, 88)]),
+    _group(106, "Midterm Exam", 24.75, [(100, 47.6)]),
+    _group(107, "Final Exam", 24.3, [(100, 85.2)]),
+    _group(108, "Bonus Attendance", 3, [(100, 66.7)]),
+    # The lowest quiz is dropped, so this is worth 90 rather than 63.3. Canvas
+    # honours that rule and the panel used to ignore it.
+    _group(109, "Quizzes", 10, [(10, 10), (10, 1), (10, 8)], rules={"drop_lowest": 1}),
+    # Two more sittings of the same exam, neither taken, and a zero weight
+    # category. All three are real and all three used to distort the total.
+    _group(110, "Midterm Exam: Wednesday", 16.83),
+    _group(111, "Midterm Exam Makeup (Wednesday)", 7.92),
+    _group(112, "Proctor Test Exam", 0),
+]
+
+# The five that hold nothing. Canvas shows them in the sidebar and counts them
+# in its own total, which is where 231.8 percent comes from.
+WEIRD_WEIGHT_GROUPS += [
+    _group(200 + n, name, 20)
+    for n, name in enumerate(
+        [
+            "SCAI Lessons",
+            "Assignments Req - Fulton Difference & 2-year Career Plan",
+            "Assignments Req - Career Exploration Experience",
+            "Assignments Req - Academic Advising",
+            "Advising - Registration",
+        ]
+    )
+]
+
+# What Canvas itself says the grade is for that course, which the panel shows
+# above its own arithmetic and never recomputes.
+WEIRD_WEIGHT_ENROLLMENT = [
+    {
+        "id": 902,
+        "type": "StudentEnrollment",
+        "grades": {"current_score": 79.6, "current_grade": "C+"},
+    }
+]
+
+# The course id that serves the shape above.
+WEIRD_WEIGHT_COURSE = "330"
+
 # Course id to the syllabus it serves. Ids are arbitrary, they only have to be
 # numeric so the content script's URL pattern matches.
 COURSES = {
@@ -114,6 +190,7 @@ COURSES = {
     "101": ("ENG 101: First Year Composition", "eng101_composition.txt"),
     "201": ("BIO 201: Human Anatomy and Physiology I", "bio201_anatomy.txt"),
     "360": ("CSE 360: Introduction to Software Engineering", "cse360_software_engineering.txt"),
+    WEIRD_WEIGHT_COURSE: ("CSE 330: Operating Systems", "cse310_data_structures.txt"),
 }
 
 PAGE = """<!DOCTYPE html>
@@ -236,6 +313,15 @@ def build_pdf(text: str) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
+    @staticmethod
+    def _course_id(parts):
+        """The course id out of /api/v1/courses/<id>/whatever, or None."""
+        if "courses" in parts:
+            index = parts.index("courses")
+            if index + 1 < len(parts):
+                return parts[index + 1]
+        return None
+
     def do_GET(self):  # noqa: N802 (name fixed by the stdlib)
         path = self.path.split("?")[0].rstrip("/")
         parts = [p for p in path.split("/") if p]
@@ -248,8 +334,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts[-1] == "assignments":
                 return self._json(ASSIGNMENTS)
             if parts[-1] == "assignment_groups":
+                if self._course_id(parts) == WEIRD_WEIGHT_COURSE:
+                    return self._json(WEIRD_WEIGHT_GROUPS)
                 return self._json(ASSIGNMENT_GROUPS)
             if parts[-1] == "enrollments":
+                if self._course_id(parts) == WEIRD_WEIGHT_COURSE:
+                    return self._json(WEIRD_WEIGHT_ENROLLMENT)
                 return self._json(ENROLLMENT)
             return self._json([])
 

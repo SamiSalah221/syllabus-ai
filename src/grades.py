@@ -3,9 +3,14 @@
 The question every student actually has in week 14 is "what do I need on the
 final". That is a weighted average rearranged, and it is kept here as plain
 functions so it can be tested without a browser or a model.
+
+Nothing on the server calls this any more: the calculator runs in the extension,
+because a student's scores are never sent anywhere. This is the reference the
+JavaScript in `extension/lib/grades.js` is checked against, case for case. When
+one changes, the other changes with it.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -16,9 +21,64 @@ class ScoredComponent:
     weight_percent: float
     earned_percent: float | None = None
 
+    # How many assignments Canvas has in this category. Zero means the category
+    # exists but holds nothing, which is a placeholder rather than part of the
+    # grade. Defaulting to None keeps every caller that predates this working.
+    assignment_count: int | None = None
+
     @property
     def is_graded(self) -> bool:
         return self.earned_percent is not None
+
+    @property
+    def is_placeholder(self) -> bool:
+        return self.assignment_count == 0
+
+
+def normalize(components: list[ScoredComponent]) -> list[ScoredComponent]:
+    """Components scaled so their weights add to 100, placeholders removed.
+
+    Canvas does not promise that assignment group weights add to anything in
+    particular. A real course (CSE 330, spring 2026) reported 231.8 percent,
+    because five categories sat at 20 percent each with no assignments in them.
+    Every function below assumes a whole grade is 100, so taking those weights
+    at face value produced "124.8 percent still to play for", which is not a
+    thing that can be true.
+
+    Canvas itself ignores categories with nothing in them and divides by the
+    weight actually in play. So does this.
+    """
+    in_play = [c for c in components if c.weight_percent > 0 and not c.is_placeholder]
+    if not in_play:
+        in_play = [c for c in components if c.weight_percent > 0]
+
+    total = sum(c.weight_percent for c in in_play)
+    if total <= 0:
+        return []
+
+    return [replace(c, weight_percent=c.weight_percent / total * 100) for c in in_play]
+
+
+def drop_lowest(
+    scores: list[tuple[str, float, float]], count: int, never_drop: set[str] | None = None
+) -> list[tuple[str, float, float]]:
+    """The scores that count once the instructor's drop rule is applied.
+
+    Each score is (id, earned, possible). Lowest is by share of that
+    assignment's own points, which is what "lowest" means when the work in a
+    category is worth different amounts. Ignoring drop rules makes the panel
+    disagree with Canvas on exactly the courses a student is checking.
+    """
+    if count <= 0 or not scores:
+        return scores
+
+    protected = never_drop or set()
+    kept = [s for s in scores if s[0] in protected]
+    droppable = sorted(
+        (s for s in scores if s[0] not in protected),
+        key=lambda s: s[1] / s[2] if s[2] else 0.0,
+    )
+    return kept + droppable[min(count, len(droppable)) :]
 
 
 def current_grade(components: list[ScoredComponent]) -> float | None:
