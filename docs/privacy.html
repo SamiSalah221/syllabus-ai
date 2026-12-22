@@ -39,7 +39,7 @@
 <body>
 
 <h1>Privacy Policy</h1>
-<p class="updated">SyllabusAI for Canvas. Last updated 21 August 2026.</p>
+<p class="updated">SyllabusAI for Canvas. Last updated 22 December 2026.</p>
 
 <div class="callout">
   <strong>The short version.</strong> The extension reads the syllabus of the Canvas
@@ -116,6 +116,14 @@
   not written to a database. The server logs which requests it served and how long
   they took, without the contents.
 </p>
+<p>
+  So the author can tell whether anyone is using it, the server also logs one short
+  line when you ask a question, read in a syllabus, or export a calendar: which of
+  those it was, and the first eight characters of a scrambled version (a hash) of your
+  browser's random identifier and your Canvas address. The line holds no question, no
+  course name, no address and not the identifier itself. It stays in Microsoft Azure's
+  log store after the server has gone to sleep.
+</p>
 
 <h2>What is stored in your browser</h2>
 <p>Using Chrome's extension storage, on your device only:</p>
@@ -143,7 +151,8 @@
 
 <h2>What is not collected</h2>
 <ul>
-  <li>No analytics, telemetry, or usage tracking of any kind.</li>
+  <li>No analytics or tracking service, and nothing in the extension that reports on
+      you. The one count kept is the log line described above.</li>
   <li>No advertising identifiers, and no data sold or shared with anyone.</li>
   <li>No account, email address, name, or password. There is nothing to sign up for.</li>
   <li>No Canvas credentials. The extension reads the page you are already signed in

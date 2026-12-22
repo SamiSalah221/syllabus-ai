@@ -15,7 +15,13 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from src.budget import budget, estimate_chat_cost, estimate_tokens
+from src.budget import (
+    GLOBAL_BUDGET_MESSAGE,
+    Denial,
+    budget,
+    estimate_chat_cost,
+    estimate_tokens,
+)
 from src.calendar_export import to_ics
 from src.canvas_client import get_user_courses
 from src.config import (
@@ -23,27 +29,44 @@ from src.config import (
     DEMO_MODE,
     HOSTED_MODE,
     INGEST_RATE_LIMIT,
+    MAX_COURSES,
     MAX_QUESTION_CHARS,
     MAX_SYLLABUS_CHARS,
     RATE_LIMIT_ENABLED,
+    RETRIEVAL_K,
 )
 from src.documents import DocumentTooLarge, DocumentUnreadable, extract_any
 from src.extraction import CourseSummary, load_summary
-from src.generation import ConversationState, generate_answer, generate_answer_stream
+from src.generation import (
+    ConversationState,
+    generate_answer,
+    generate_answer_across,
+    generate_answer_stream,
+    generate_answer_stream_across,
+)
 from src.ingestion import ingest_course, ingest_from_text
-from src.llm import LLMProvider, build_provider_with_key, check_configured_model
+from src.llm import (
+    LLMProvider,
+    ProviderBusy,
+    ProviderDailyLimit,
+    build_provider_with_key,
+    check_configured_model,
+)
 from src.observability import metrics
 from src.readiness import readiness
-from src.retrieval import RetrievedChunk, has_course_data
+from src.retrieval import CourseScope, RetrievedChunk, has_course_data, passages_for
 from src.tenancy import (
+    MAX_HOST_CHARS,
     TenantContext,
     TenantWriteDenied,
     is_demo_course,
     read_tenant,
     resolve_tenant,
+    valid_install_id,
     write_tenant,
 )
 from src.tenancy import registry as tenant_registry
+from src.usage import record as record_usage
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -231,7 +254,9 @@ def byo_provider(x_llm_key: str | None = Header(default=None)) -> LLMProvider | 
         raise HTTPException(status_code=400, detail="That API key is not usable.")
 
 
-def _charge_or_refuse(caller: str, question: str, own_key: bool) -> int:
+def _charge_or_refuse(
+    caller: str, question: str, own_key: bool, passages: int = RETRIEVAL_K
+) -> int:
     """Spend from the daily budget, or explain when it will be back.
 
     Returns what was charged, so a generation that never reaches the provider
@@ -240,11 +265,42 @@ def _charge_or_refuse(caller: str, question: str, own_key: bool) -> int:
     if not HOSTED_MODE or own_key:
         return 0
 
-    estimate = estimate_chat_cost(question)
+    estimate = estimate_chat_cost(question, passages)
     denial = budget.check_chat(caller, estimate)
     if denial is not None:
         raise HTTPException(status_code=429, detail=denial.as_response())
     return estimate
+
+
+BUSY_MESSAGE = "SyllabusAI is answering a lot of questions right now."
+
+
+def _refusal(err: ProviderBusy, own_key: bool) -> tuple[int, dict]:
+    """What to tell a client when the provider has no room for this request.
+
+    The day running out on the shared key is the budget running out, whatever our
+    own count says. Anything else, including someone's own key, is a short wait.
+    """
+    if isinstance(err, ProviderDailyLimit) and not own_key:
+        return 429, Denial("global_budget", GLOBAL_BUDGET_MESSAGE).as_response()
+    return 503, {"code": "busy", "detail": BUSY_MESSAGE, "retry_after": err.retry_after}
+
+
+def _busy_response(err: ProviderBusy, charged: int, own_key: bool) -> HTTPException:
+    budget.refund(charged)
+    status, detail = _refusal(err, own_key)
+    headers = {"Retry-After": str(err.retry_after)} if status == 503 else None
+    return HTTPException(status_code=status, detail=detail, headers=headers)
+
+
+def _deferred(busy: list[ProviderBusy], text: str) -> tuple[str, dict]:
+    """The extraction outcome for a rate limited provider, and what to add to it."""
+    if HOSTED_MODE:
+        # Charged before the call, which then never reached a model.
+        budget.refund(estimate_tokens(text))
+    if isinstance(busy[0], ProviderDailyLimit):
+        return "deferred_global_budget", {}
+    return "deferred_busy", {"retry_after": busy[0].retry_after}
 
 
 def _extraction_allowed_for(
@@ -296,8 +352,12 @@ def _extraction_allowed(caller: str, body: "IngestTextRequest") -> tuple[bool, s
     return True, "extracted"
 
 
-def _get_conversation(tenant: str, session_id: str, course_id: int) -> ConversationState:
-    key = f"{tenant}:{session_id}:{course_id}"
+def _get_conversation(
+    tenant: str, session_id: str, course_id: int | None
+) -> ConversationState:
+    # "all" cannot be a course id, so a question across courses keeps its own
+    # history even under a session id a single course is also using.
+    key = f"{tenant}:{session_id}:{'all' if course_id is None else course_id}"
 
     if key in conversations:
         conversations.move_to_end(key)
@@ -322,6 +382,20 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     sources: list[dict]
+
+
+class CourseRef(BaseModel):
+    course_id: int
+    canvas_host: str = Field(min_length=1, max_length=MAX_HOST_CHARS)
+    # The same limit ingestion accepts, so a course that could be stored can
+    # always be asked about. The prompt label is cut shorter.
+    course_name: str = Field(max_length=500)
+
+
+class CoursesChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    session_id: str = Field(default="default", max_length=200)
+    courses: list[CourseRef] = Field(min_length=1, max_length=MAX_COURSES)
 
 
 class IngestTextRequest(BaseModel):
@@ -394,6 +468,7 @@ def ingest_text(
     tenant = _writable_tenant(context, body.course_id)
     caller = caller_key(request, context)
     summarize, extraction = _extraction_allowed(caller, body)
+    busy: list[ProviderBusy] = []
 
     try:
         num_chunks = ingest_from_text(
@@ -404,17 +479,24 @@ def ingest_text(
             tenant=tenant,
             assignments=body.assignments,
             summary=body.summary,
+            on_busy=busy.append,
         )
     except Exception:
         logger.exception("Text ingestion failed")
         raise HTTPException(status_code=500, detail="Ingestion failed")
 
     stored = load_summary(body.course_id, tenant)
-    if summarize and stored is None:
+    wait: dict = {}
+    if busy:
+        extraction, wait = _deferred(busy, body.syllabus_text)
+    elif summarize and stored is None:
         # Decided before the call, so it said "extracted" even when nothing was.
         extraction = "failed"
 
+    record_usage("ingest", tenant)
+
     return {
+        **wait,
         "status": "success",
         "chunks_created": num_chunks,
         "extraction": extraction,
@@ -495,6 +577,7 @@ async def ingest_pdf(
     summarize, extraction = _extraction_allowed_for(
         caller_key(request, context), course_id, text, None
     )
+    busy: list[ProviderBusy] = []
 
     try:
         num_chunks = ingest_from_text(
@@ -504,19 +587,26 @@ async def ingest_pdf(
             summarize=summarize,
             tenant=tenant,
             assignments=scraped,
+            on_busy=busy.append,
         )
     except Exception:
         logger.exception(f"File ingestion failed for course {course_id}")
         raise HTTPException(status_code=500, detail="Ingestion failed")
 
     stored = load_summary(course_id, tenant)
-    if summarize and stored is None:
+    wait: dict = {}
+    if busy:
+        extraction, wait = _deferred(busy, text)
+    elif summarize and stored is None:
         # The syllabus was read; pulling the facts out of it is what failed. The
         # client used to be told to open the chat tab so the syllabus would get
         # read, which is advice about a thing that already happened.
         extraction = "failed"
 
+    record_usage("ingest", tenant)
+
     return {
+        **wait,
         "status": "success",
         "chunks_created": num_chunks,
         "characters_extracted": len(text),
@@ -600,13 +690,16 @@ def course_summary(course_id: int, context: TenantContext = Depends(tenant_conte
 @app.get("/courses/{course_id}/deadlines.ics")
 def course_deadlines(course_id: int, context: TenantContext = Depends(tenant_context)):
     """Every extracted date as a calendar file."""
-    summary = load_summary(course_id, reading_tenant(context, course_id))
+    tenant = reading_tenant(context, course_id)
+    summary = load_summary(course_id, tenant)
     if summary is None:
         raise HTTPException(status_code=404, detail=NO_COURSE_DATA)
     if not summary.key_dates:
         raise HTTPException(
             status_code=404, detail="No dates were found in this syllabus."
         )
+
+    record_usage("calendar", tenant)
 
     filename = f"course_{course_id}_deadlines.ics"
     return Response(
@@ -640,14 +733,18 @@ def chat(
             tenant=tenant,
             provider=provider,
         )
-    except Exception:
-        logger.exception("Chat failed")
+    except ProviderBusy as err:
+        raise _busy_response(err, charged, provider is not None)
+    except Exception as err:
+        logger.exception(f"Chat failed: {type(err).__name__}")
         # Nothing was generated, so nothing was spent.
         budget.refund(charged)
         raise HTTPException(status_code=500, detail="Failed to generate answer")
 
     if HOSTED_MODE and provider is None:
         budget.charge(estimate_tokens(result.answer))
+
+    record_usage("chat", tenant)
 
     return ChatResponse(
         answer=result.answer,
@@ -689,29 +786,54 @@ def chat_stream(
             tenant=tenant,
             provider=provider,
         )
-    except Exception:
-        logger.exception("Chat stream failed to start")
+    except Exception as err:
+        logger.exception(f"Chat stream failed to start: {type(err).__name__}")
         # Retrieval runs before the body starts, so nothing was generated.
         budget.refund(charged)
         raise HTTPException(status_code=500, detail="Failed to generate answer")
 
+    return _answer_events(
+        _serialize_sources(sources), token_stream, charged, provider, "chat", tenant
+    )
+
+
+def _answer_events(
+    sources: list[dict],
+    token_stream: Iterator[str],
+    charged: int,
+    provider: LLMProvider | None,
+    event: str,
+    tenant: str,
+) -> StreamingResponse:
+    """The event stream both chat routes send: sources, tokens, then [DONE]."""
+
     def event_stream() -> Iterator[str]:
-        yield _sse({"type": "sources", "sources": _serialize_sources(sources)})
+        yield _sse({"type": "sources", "sources": sources})
         answered = 0
+        failed = False
         try:
             for piece in token_stream:
                 answered += len(piece)
                 yield _sse({"type": "token", "content": piece})
-        except Exception:
-            logger.exception("Chat stream failed mid-generation")
+        except Exception as err:
+            failed = True
+            logger.exception(f"Chat stream failed mid-generation: {type(err).__name__}")
             # A stream that produced nothing before failing never reached the
             # provider either, most often because the model is gone.
             if not answered:
                 budget.refund(charged)
-            yield _sse({"type": "error", "message": "Failed to generate answer"})
+            error = {"type": "error", "message": "Failed to generate answer"}
+            # The headers are sent, so a refusal travels as an event. Only before
+            # any text: a half written answer is a failure, not a queue.
+            if isinstance(err, ProviderBusy) and not answered:
+                _, refusal = _refusal(err, provider is not None)
+                error = {"type": "error", "message": refusal["detail"], **refusal}
+            yield _sse(error)
 
         if HOSTED_MODE and provider is None and answered:
             budget.charge(estimate_tokens("x" * answered))
+        if not failed:
+            record_usage(event, tenant)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -719,6 +841,153 @@ def chat_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _course_scopes(
+    install_id: str | None, courses: list[CourseRef]
+) -> list[CourseScope]:
+    """Where each listed course is stored, or a refusal that says which are not.
+
+    Every course carries its own Canvas host, so every course gets its own
+    tenant: one student can have classes at two schools, and ones added by hand.
+    Runs before anything is charged, so a client that has to re-ingest after a
+    scale to zero pays nothing for finding out.
+    """
+    if HOSTED_MODE and not valid_install_id(install_id):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This server needs an install id to keep your syllabus separate from "
+                "everyone else's. Reinstall the extension if this keeps happening."
+            ),
+        )
+
+    scopes: list[CourseScope] = []
+    missing: list[dict] = []
+    seen: set[tuple[str, int]] = set()
+
+    for course in courses:
+        context = resolve_tenant(install_id, course.canvas_host)
+        tenant = reading_tenant(context, course.course_id)
+        if (tenant, course.course_id) in seen:
+            continue
+        seen.add((tenant, course.course_id))
+
+        if has_course_data(course.course_id, tenant):
+            scopes.append(CourseScope(course.course_id, course.course_name, tenant))
+        else:
+            missing.append(
+                {"course_id": course.course_id, "canvas_host": course.canvas_host}
+            )
+
+    if missing:
+        raise HTTPException(status_code=404, detail={**NO_COURSE_DATA, "missing": missing})
+
+    return scopes
+
+
+def _serialize_course_sources(sources: list[RetrievedChunk]) -> list[dict]:
+    return [
+        {
+            **serialized,
+            "course_id": source.metadata["course_id"],
+            "course_name": source.metadata["course_name"],
+        }
+        for serialized, source in zip(_serialize_sources(sources), sources)
+    ]
+
+
+@app.post("/chat/courses", response_model=ChatResponse)
+@limiter.limit(CHAT_RATE_LIMIT)
+def chat_courses(
+    request: Request,
+    body: CoursesChatRequest,
+    x_install_id: str | None = Header(default=None),
+    provider: LLMProvider | None = Depends(byo_provider),
+):
+    """One question over several of the caller's own courses."""
+    scopes = _course_scopes(x_install_id, body.courses)
+    # No host: this identifies the browser, not any one of its schools.
+    owner = resolve_tenant(x_install_id, None)
+    charged = _charge_or_refuse(
+        caller_key(request, owner),
+        body.question,
+        provider is not None,
+        passages_for(len(scopes)),
+    )
+
+    conversation = _get_conversation(owner.key, body.session_id, None)
+
+    try:
+        result = generate_answer_across(
+            question=body.question,
+            courses=scopes,
+            conversation=conversation,
+            provider=provider,
+        )
+    except ProviderBusy as err:
+        raise _busy_response(err, charged, provider is not None)
+    except Exception as err:
+        logger.exception(f"Chat across courses failed: {type(err).__name__}")
+        budget.refund(charged)
+        raise HTTPException(status_code=500, detail="Failed to generate answer")
+
+    if HOSTED_MODE and provider is None:
+        budget.charge(estimate_tokens(result.answer))
+
+    record_usage("chat_all", _usage_tenant(x_install_id, body.courses))
+
+    return ChatResponse(
+        answer=result.answer,
+        sources=_serialize_course_sources(result.sources),
+    )
+
+
+@app.post("/chat/courses/stream")
+@limiter.limit(CHAT_RATE_LIMIT)
+def chat_courses_stream(
+    request: Request,
+    body: CoursesChatRequest,
+    x_install_id: str | None = Header(default=None),
+    provider: LLMProvider | None = Depends(byo_provider),
+):
+    """The streaming form of /chat/courses, with the events of /chat/stream."""
+    scopes = _course_scopes(x_install_id, body.courses)
+    owner = resolve_tenant(x_install_id, None)
+    charged = _charge_or_refuse(
+        caller_key(request, owner),
+        body.question,
+        provider is not None,
+        passages_for(len(scopes)),
+    )
+
+    conversation = _get_conversation(owner.key, body.session_id, None)
+
+    try:
+        sources, token_stream = generate_answer_stream_across(
+            question=body.question,
+            courses=scopes,
+            conversation=conversation,
+            provider=provider,
+        )
+    except Exception as err:
+        logger.exception(f"Chat stream across courses failed to start: {type(err).__name__}")
+        budget.refund(charged)
+        raise HTTPException(status_code=500, detail="Failed to generate answer")
+
+    return _answer_events(
+        _serialize_course_sources(sources),
+        token_stream,
+        charged,
+        provider,
+        "chat_all",
+        _usage_tenant(x_install_id, body.courses),
+    )
+
+
+def _usage_tenant(install_id: str | None, courses: list[CourseRef]) -> str:
+    """The first course's tenant, so the count matches what ingesting it logged."""
+    return resolve_tenant(install_id, courses[0].canvas_host).key
 
 
 @app.get("/", include_in_schema=False)

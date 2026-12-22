@@ -207,6 +207,28 @@ curl https://<hostname>/courses
 `/courses` should list five courses. An empty list means the syllabi did not make it
 into the image: confirm `data/eval/syllabi/` was copied.
 
+## Who is using it
+
+The counters on `/metrics` reset every time the app scales to zero. The numbers that
+survive are in the log: each chat, ingest and calendar export writes one line,
+`usage event=<chat|chat_all|ingest|calendar> tenant=<8 characters of a hash, or demo>`,
+with no question, course name, host or install id in it.
+
+```bash
+az login
+python scripts/usage_report.py
+```
+
+It finds the Log Analytics workspace behind the app and prints a row per day for the
+last 30 days: distinct installs, chats, ingests and calendar exports. Days with
+nothing logged have no row. The first run may ask to add the `log-analytics`
+extension to the Azure CLI.
+
+Read the installs column with two things in mind. The hash covers the install id and
+the Canvas host, so one student with courses on two hosts counts twice. And the
+scheduled smoke check ingests as new installs on every run, so it is in these
+numbers too.
+
 ## Knowing when it breaks
 
 The deployment answered nothing from 2026-08-16 to 2026-08-21 and nobody knew.

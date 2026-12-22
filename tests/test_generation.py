@@ -133,7 +133,9 @@ def test_generate_answer_stream_yields_pieces_and_returns_sources(
     # Sources are available before the answer is consumed.
     assert len(sources) == 1
     assert sources[0].content == "Final exam: May 4, 2026"
-    assert list(stream) == ["The final ", "is May 4."]
+    # A trailing space waits for the next token, in case a citation mark
+    # follows it, so only the joined text is exact.
+    assert "".join(stream) == "The final is May 4."
 
 
 @patch("src.generation.get_provider")

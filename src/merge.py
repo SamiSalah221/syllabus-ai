@@ -66,12 +66,49 @@ def parse_due(value: str | None) -> str | None:
         return None
 
 
+_LOCAL_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_CLOCK = re.compile(r"\d{1,2}[:.]\d{2}(?: ?[AaPp]\.?[Mm]\.?)?")
+
+
+def local_day(item: dict) -> date | None:
+    """The day a row is due where the student is, as their browser worked it out.
+
+    `due_at` is a UTC instant: 11:59 PM on August 21 in Arizona arrives as
+    06:59 on August 22. The server cannot know the student's zone, so the
+    browser sends the local day as `due_on` and that wins when it is usable.
+    """
+    value = item.get("due_on")
+    if not isinstance(value, str) or not _LOCAL_DAY.fullmatch(value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def due_phrase(item: dict) -> str | None:
+    """"Monday, August 21, 2023 at 11:59 PM", or None without a usable local day."""
+    day = local_day(item)
+    if day is None:
+        return None
+
+    phrase = f"{day:%A, %B} {day.day}, {day.year}"
+    clock = item.get("due_time")
+    if isinstance(clock, str):
+        # Browsers format times with narrow and non breaking spaces.
+        clock = " ".join(clock.split())
+        if _CLOCK.fullmatch(clock):
+            phrase = f"{phrase} at {clock}"
+    return phrase
+
+
 def dates_from_assignments(assignments: list[dict]) -> list[dict]:
     """Turn scraped assignment rows into key dates."""
     dates = []
     for item in assignments or []:
         name = (item.get("name") or "").strip()
-        due = parse_due(item.get("due_at"))
+        day = local_day(item)
+        due = day.isoformat() if day else parse_due(item.get("due_at"))
         if not name or not due:
             continue
 

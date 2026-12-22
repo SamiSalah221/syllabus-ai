@@ -67,6 +67,17 @@ def _flag(name: str, default: bool) -> bool:
 # Measured: 20 beats 5 on pooled hit@1, 0.862 against 0.831.
 CANDIDATE_K = int(os.getenv("CANDIDATE_K", "20"))
 
+# A question over several courses pools candidates from all of them and reranks
+# once, so the pool is what costs CPU. The cross encoder measured about 150 ms of
+# CPU per full size chunk on one laptop core, which is nearer 300 ms on the half
+# vCPU in production: 30 is about half as much again as a single course question,
+# and still leaves two candidates each at the fifteen course limit.
+MAX_COURSES = 15
+# The free tier allows 8,000 tokens a minute per model for the whole deployment,
+# so a question over every course cannot be allowed to grow with the timetable.
+MULTI_PROMPT_TOKENS = int(os.getenv("MULTI_PROMPT_TOKENS", "2500"))
+MULTI_CANDIDATE_K = int(os.getenv("MULTI_CANDIDATE_K", "30"))
+
 # A cross encoder scores the question and chunk together instead of comparing two
 # independent embeddings, which is slower but much better at ranking.
 RERANK_ENABLED = _flag("RERANK_ENABLED", True)

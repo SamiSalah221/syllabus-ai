@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from langchain_core.documents import Document
@@ -6,6 +7,8 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from src.canvas_client import SyllabusData, get_syllabus
 from src.config import CHUNK_OVERLAP, CHUNK_SIZE
+from src.llm import ProviderBusy
+from src.merge import due_phrase
 from src.store import get_vector_store
 from src.tenancy import DEFAULT_TENANT, evict_overflow, registry
 
@@ -40,8 +43,11 @@ def _build_documents(syllabus: SyllabusData) -> list[Document]:
             continue
 
         parts = [f"Assignment: {name}"]
-        if assignment.get("due_at"):
-            parts.append(f"Due: {assignment['due_at']}")
+        # The chat model reads this, so it gets the student's local day in words
+        # whenever the browser sent one, never the UTC instant beside it.
+        due = due_phrase(assignment) or assignment.get("due_at")
+        if due:
+            parts.append(f"Due: {due}")
         if assignment.get("points_possible"):
             parts.append(f"Points: {assignment['points_possible']}")
         if assignment.get("description"):
@@ -108,7 +114,10 @@ def ingest_course(course_id: int, tenant: str = DEFAULT_TENANT) -> int:
     logger.info(f"Created {len(chunks)} chunks from {len(documents)} documents")
 
     count = _replace_course_chunks(course_id, chunks, tenant)
-    _summarize(course_id, syllabus.course_name, syllabus.syllabus_text, tenant)
+    try:
+        _summarize(course_id, syllabus.course_name, syllabus.syllabus_text, tenant)
+    except ProviderBusy as busy:
+        logger.warning(f"Facts for course {course_id} not extracted: {busy}")
     return count
 
 
@@ -157,6 +166,7 @@ def ingest_from_text(
     tenant: str = DEFAULT_TENANT,
     assignments: list[dict] | None = None,
     summary: "CourseSummary | None" = None,
+    on_busy: Callable[[ProviderBusy], None] | None = None,
 ) -> int:
     """Ingest syllabus from raw text (for demo/testing without Canvas).
 
@@ -168,13 +178,21 @@ def ingest_from_text(
     clients re-ingest from their own copy; re-extracting facts that have not
     changed would spend an LLM call for nothing. When a summary is supplied it
     is stored as given and no model is called.
+
+    `on_busy` hears about a rate limited provider. The text is indexed by then,
+    so a caller that does not care loses only the facts.
     """
     chunks = chunk_syllabus_text(course_id, course_name, syllabus_text, assignments)
     count = _replace_course_chunks(course_id, chunks, tenant)
 
     stored = summary
     if stored is None and summarize:
-        stored = _summarize(course_id, course_name, syllabus_text, tenant)
+        try:
+            stored = _summarize(course_id, course_name, syllabus_text, tenant)
+        except ProviderBusy as busy:
+            logger.warning(f"Facts for course {course_id} not extracted: {busy}")
+            if on_busy:
+                on_busy(busy)
 
     if stored is not None:
         _apply_scraped_dates(stored, assignments, tenant)

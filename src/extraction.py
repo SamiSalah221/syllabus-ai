@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.config import DATA_DIR, EXTRACTION_MAX_CHARS
-from src.llm import get_provider
+from src.llm import ProviderBusy, get_provider
 from src.tenancy import DEFAULT_TENANT
 
 logger = logging.getLogger(__name__)
@@ -345,6 +345,10 @@ def extract_and_save(
     """
     try:
         summary = extract_summary(course_id, course_name, syllabus_text)
+    except ProviderBusy:
+        # Not a failure to extract: nothing was tried. The caller says when to
+        # come back.
+        raise
     except Exception as e:
         logger.warning(f"Could not extract a summary for course {course_id}: {e}")
         return None

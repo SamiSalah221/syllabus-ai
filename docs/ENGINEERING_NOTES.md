@@ -721,3 +721,19 @@ zero. The Groq key is a Container Apps secret.
 - Groq served `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` until
   2026-08-16. Check `GET /openai/v1/models` before assuming a model id still
   exists: that assumption is exactly what took the deployment down.
+
+## Limits and faults seen in production (December 2026)
+
+- Groq's free tier allows 8,000 tokens a minute for each model, shared by everyone.
+  A handful of questions in the same minute hit it, and it used to surface as a 500.
+  `_call` in `src/llm.py` now borrows the fallback model for that request only, and
+  when no model is free the client gets a 503 with `code: busy` and `retry_after`.
+  The SDK's own retries are off, so that function is the only place that retries.
+- A daily limit is a different answer from a busy minute: it is reported as the
+  global budget running out, because waiting a minute will not help.
+- Chroma 1.5.0 sometimes answers "Error creating hnsw segment reader" after many
+  collections have been written. Waiting never clears it and reopening the client
+  does, so that one error reopens and reads once more. The cause is upstream.
+- `due_at` from Canvas is a UTC instant. 11:59 PM in Arizona is the next day in UTC,
+  which put every deadline a day late. The browser sends `due_on`, the local day,
+  and that wins wherever a date is shown or indexed.

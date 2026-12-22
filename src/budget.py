@@ -34,6 +34,7 @@ from src.config import (
     GLOBAL_DAILY_TOKEN_BUDGET,
     INSTALL_DAILY_CHATS,
     INSTALL_DAILY_INGESTS,
+    MULTI_PROMPT_TOKENS,
     RETRIEVAL_K,
 )
 
@@ -52,7 +53,14 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // CHARS_PER_TOKEN)
 
 
-def estimate_chat_cost(question: str) -> int:
+def estimate_chat_cost(question: str, passages: int = RETRIEVAL_K) -> int:
+    # A question over several courses is answered from more passages, trimmed to
+    # fit the cap on its prompt.
+    extra = max(0, passages - RETRIEVAL_K) * CHUNK_SIZE // CHARS_PER_TOKEN
+    if extra:
+        return min(CHAT_OVERHEAD_TOKENS + extra, MULTI_PROMPT_TOKENS) + estimate_tokens(
+            question
+        )
     return CHAT_OVERHEAD_TOKENS + estimate_tokens(question)
 
 
