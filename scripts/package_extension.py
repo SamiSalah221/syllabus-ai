@@ -26,6 +26,8 @@ INCLUDE = [
     # Loaded before content.js by the manifest, and required by it. Shipping
     # without this would leave the panel throwing on every course page.
     "lib/grades.js",
+    # Imported by background.js, which will not start at all without it.
+    "lib/net.js",
     "content.js",
     "content.css",
     "popup.html",

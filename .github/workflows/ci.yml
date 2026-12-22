@@ -32,6 +32,24 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v
 
+  extension:
+    name: Extension
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run extension tests
+        run: node --test extension/tests/*.test.js
+
+      # Fails when a file the extension loads is missing from the store zip.
+      - name: Build the store package
+        run: python3 scripts/package_extension.py
+
   evals:
     name: Retrieval quality
     runs-on: ubuntu-latest

@@ -1,4 +1,4 @@
-// Run with: node --test extension/tests
+// Run with: node --test extension/tests/*.test.js
 //
 // The case that matters is the one from a real course. CSE 330 spring 2026 has
 // five placeholder groups at 20 percent with nothing in them, so Canvas reports

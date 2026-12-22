@@ -1,3 +1,5 @@
+importScripts("lib/net.js");
+
 // The hosted server, so the extension works the moment it is installed. No
 // account, no API key, no local backend. The popup can point somewhere else for
 // anyone running their own.
@@ -277,22 +279,24 @@ async function ingestPdf(message) {
     // FormData sets its own content type with the multipart boundary.
     delete headers["Content-Type"];
 
-    // An extension updates when Chrome decides to, and a server updates when it
-    // is deployed, so the two are never in step. A 404 here means this install
-    // is newer than the server it is talking to, which is a thing to survive
-    // rather than an error to show a student.
+    // This install can be newer than the server it is talking to, which is a
+    // thing to survive rather than an error to show a student. What an older
+    // server actually answers is not obvious: see lib/net.js.
     let response = await fetch(`${backendUrl}/ingest/files`, {
       method: "POST",
       headers,
       body: form,
     });
 
-    if (response.status === 404) {
-      response = await fetch(`${backendUrl}/ingest/pdf`, {
-        method: "POST",
-        headers,
-        body: form,
-      });
+    if (!response.ok) {
+      const refusal = await response.clone().json().catch(() => ({}));
+      if (SyllabusAI.net.lacksFilesRoute(response.status, refusal)) {
+        response = await fetch(`${backendUrl}/ingest/pdf`, {
+          method: "POST",
+          headers,
+          body: form,
+        });
+      }
     }
 
     if (!response.ok) {

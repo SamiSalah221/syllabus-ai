@@ -329,7 +329,7 @@ TypeScript, no build step. `manifest.json` lists it **before** content.js, and
 `scripts/package_extension.py` INCLUDE has to list it or the zip ships a panel
 that throws on every course page.
 
-Run it as `node --test extension/tests/grades.test.js`. The directory form
+Run it as `node --test extension/tests/*.test.js`. The directory form
 (`node --test extension/tests`) resolved oddly on Windows and reported a module
 not found.
 
@@ -409,7 +409,10 @@ file.
 The endpoint is `/ingest/files`, with `/ingest/pdf` still answering, because an
 extension updates when Chrome decides to and a server updates when it is
 deployed, so the two are never in step. The worker tries the new route and falls
-back on a 404 for the same reason.
+back for the same reason. **An older server answers 422, not 404**, because
+`/ingest/{course_id}` matches "files" and fails to parse it as a number. The
+fallback waited for a 404 until 2026-12-22, so it never once fired and every
+attached syllabus failed against the live server. `extension/lib/net.js` decides.
 
 Two bugs found only by running it end to end, neither visible in any unit test:
 the worker never forwarded `assignments` on the file path, so every PDF or Word
