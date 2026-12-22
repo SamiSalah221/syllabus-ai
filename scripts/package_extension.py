@@ -8,6 +8,8 @@ explicitly rather than by sweeping the folder.
 """
 
 import json
+import posixpath
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -28,6 +30,23 @@ INCLUDE = [
     "lib/grades.js",
     # Imported by background.js, which will not start at all without it.
     "lib/net.js",
+    # Shared by the panel, the service worker and the all classes page.
+    "lib/canvas.js",
+    "lib/courses.js",
+    "lib/chatall.js",
+    # Renders answers in the panel and on the page.
+    "lib/markdown.js",
+    # Only the all classes page loads these.
+    "lib/timeline.js",
+    "lib/readall.js",
+    "lib/page.js",
+    "dashboard.html",
+    "dashboard.js",
+    "dashboard.css",
+    "page/model.js",
+    "page/week.js",
+    "page/classes.js",
+    "page/sheets.js",
     "content.js",
     "content.css",
     "popup.html",
@@ -74,6 +93,65 @@ def local_patterns(manifest: dict) -> list[str]:
     return found
 
 
+def manifest_references(manifest: dict) -> set[str]:
+    """Every file the manifest itself names."""
+    names = set()
+    for script in manifest.get("content_scripts", []):
+        names.update(script.get("js", []))
+        names.update(script.get("css", []))
+    names.add(manifest.get("background", {}).get("service_worker"))
+    action = manifest.get("action", {})
+    names.add(action.get("default_popup"))
+    names.update(action.get("default_icon", {}).values())
+    names.update(manifest.get("icons", {}).values())
+    names.discard(None)
+    return names
+
+
+def file_references(name: str, source: str) -> set[str]:
+    """Every file of the extension a page or script names, relative to its root.
+
+    Pages name scripts and styles, the worker names what it imports, and both
+    the popup and the worker name scripts to register and pages to open.
+    """
+    if name.endswith(".html"):
+        found = re.findall(r"""<(?:script|link)\b[^>]*?(?:src|href)=["']([^"']+)["']""", source)
+    else:
+        found = []
+        for arguments in re.findall(r"importScripts\(([^)]*)\)", source):
+            found += re.findall(r"""["']([^"']+)["']""", arguments)
+        found += re.findall(r"""getURL\(\s*["']([^"']+)["']""", source)
+        for array in re.findall(r"CONTENT_SCRIPTS = \[([^\]]*)\]", source):
+            found += re.findall(r"""["']([^"']+)["']""", array)
+        found += re.findall(r"""["']([\w./-]+\.css)["']""", source)
+
+    # A page resolves from its own folder. Everything a script names here is
+    # resolved by the extension from the root.
+    base = posixpath.dirname(name) if name.endswith(".html") else ""
+    return {
+        posixpath.normpath(posixpath.join(base, ref.split("?")[0]))
+        for ref in found
+        if "//" not in ref
+    }
+
+
+def missing_from_include(manifest: dict, include: list[str], directory: Path) -> list[str]:
+    """Referenced files the zip would not carry, which breaks only once shipped."""
+    problems = [
+        f"manifest names {ref}, which is not in INCLUDE"
+        for ref in sorted(manifest_references(manifest) - set(include))
+    ]
+    for name in include:
+        path = directory / name
+        if name.endswith((".js", ".html")) and path.exists():
+            refs = file_references(name, path.read_text(encoding="utf-8"))
+            problems += [
+                f"{name} names {ref}, which is not in INCLUDE"
+                for ref in sorted(refs - set(include))
+            ]
+    return problems
+
+
 def check() -> tuple[dict, list[str]]:
     """Return the manifest and any problems worth stopping for."""
     problems = []
@@ -87,6 +165,8 @@ def check() -> tuple[dict, list[str]]:
     for name in INCLUDE:
         if not (EXTENSION_DIR / name).exists():
             problems.append(f"missing file: {name}")
+
+    problems += missing_from_include(manifest, INCLUDE, EXTENSION_DIR)
 
     if manifest.get("manifest_version") != 3:
         problems.append("manifest_version must be 3")

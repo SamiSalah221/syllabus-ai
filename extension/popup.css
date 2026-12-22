@@ -224,3 +224,19 @@ h1 {
   line-height: 1.45;
   color: #6b7280;
 }
+
+#all-classes {
+  width: 100%;
+  margin-bottom: 14px;
+  background: #0374b5;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+#all-classes:hover { background: #025e93; }

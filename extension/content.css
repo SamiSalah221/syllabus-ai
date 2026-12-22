@@ -136,6 +136,11 @@
   transition: max-height 0.2s, padding 0.2s;
 }
 
+/* The conversation scrolls under the strip, and the edge says so. */
+#syllabusai-status:not(.syllabusai-status-hidden) {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.14);
+}
+
 #syllabusai-status.syllabusai-status-hidden {
   max-height: 0;
   padding: 0 16px;
@@ -634,3 +639,36 @@
   line-height: 1.45;
   color: #6b7280;
 }
+
+/* Out to the page that shows every class, set apart from the tabs beside it. */
+.syllabusai-all {
+  margin-left: auto;
+  border: none;
+  background: none;
+  padding: 8px 0 8px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #0374b5;
+  cursor: pointer;
+}
+
+.syllabusai-all:hover { text-decoration: underline; }
+
+/* What lib/markdown.js builds inside an answer. */
+.syllabusai-msg-content p,
+.syllabusai-msg-content ul,
+.syllabusai-msg-content ol,
+.syllabusai-msg-content table { margin: 0 0 8px; }
+.syllabusai-msg-content > :last-child { margin-bottom: 0; }
+.syllabusai-msg-content ul,
+.syllabusai-msg-content ol { padding-left: 18px; white-space: normal; }
+.syllabusai-msg-content ul ul,
+.syllabusai-msg-content ol ul,
+.syllabusai-msg-content ul ol,
+.syllabusai-msg-content ol ol { margin: 4px 0 0; }
+.syllabusai-msg-content ul { list-style: disc; }
+.syllabusai-msg-content ol { list-style: decimal; }
+.syllabusai-msg-content table { border-collapse: collapse; white-space: normal; }
+.syllabusai-msg-content th,
+.syllabusai-msg-content td { border: 1px solid #d1d5db; padding: 3px 6px; text-align: left; }
+.syllabusai-msg-content code { font-family: monospace; background: rgba(0, 0, 0, 0.06); padding: 0 3px; border-radius: 3px; }

@@ -26,101 +26,14 @@
     return match ? match[1] : null;
   }
 
-  function getCourseName() {
-    // Try breadcrumb nav first
-    const breadcrumb = document.querySelector(
-      "#breadcrumbs .ellipsible:last-of-type"
-    );
-    if (breadcrumb && breadcrumb.textContent.trim()) {
-      return breadcrumb.textContent.trim();
-    }
-    // Fallback to page title
-    const title = document.title.replace(": ", " - ").split(" - ")[0];
-    return title || "Course";
-  }
-
-  async function fetchSyllabus(courseId) {
-    const resp = await fetch(`/courses/${courseId}/assignments/syllabus`);
-    if (!resp.ok) throw new Error(`Failed to load syllabus page: ${resp.status}`);
-    const html = await resp.text();
-
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, "text/html");
-
-    // Try multiple selectors for syllabus content
-    const syllabusEl =
-      doc.querySelector("#course_syllabus") ||
-      doc.querySelector(".syllabus_content") ||
-      doc.querySelector("#course_syllabus_body");
-
-    let syllabusText = "";
-    if (syllabusEl) {
-      syllabusText = syllabusEl.innerText || syllabusEl.textContent || "";
-    }
-
-    return { text: syllabusText.trim(), doc };
-  }
-
-  // Canvas prefixes its JSON with a loop that never ends, so a stolen response
-  // cannot be read by assigning to an array constructor. It has to come off
-  // before parsing.
-  const JSON_PREFIX = "while(1);";
-
-  async function canvasJson(path) {
-    const resp = await fetch(path, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!resp.ok) throw new Error(`${path} returned ${resp.status}`);
-
-    let body = await resp.text();
-    if (body.startsWith(JSON_PREFIX)) body = body.slice(JSON_PREFIX.length);
-    return JSON.parse(body);
-  }
-
-  // Due dates the way Canvas actually holds them, rather than the way a model
-  // guesses them out of prose. Anything read straight off the assignment record
-  // is exact, which is why these are preferred over extraction later.
-  async function fetchAssignments(courseId, doc) {
-    try {
-      const raw = await canvasJson(
-        `/api/v1/courses/${courseId}/assignments?per_page=100`
-      );
-      if (Array.isArray(raw) && raw.length > 0) {
-        return raw
-          .filter((a) => a && a.name)
-          .map((a) => ({
-            name: a.name,
-            due_at: a.due_at || null,
-            points_possible: a.points_possible ?? null,
-          }));
-      }
-    } catch (err) {
-      // Some instances disable the API for browser sessions, or the course has
-      // none. The syllabus page carries the same table, so fall back to it.
-    }
-
-    return scrapeAssignments(doc);
-  }
-
-  function scrapeAssignments(doc) {
-    const rows = doc.querySelectorAll(".syllabus_assignment");
-    const assignments = [];
-
-    rows.forEach((row) => {
-      const name = row.querySelector("td.name");
-      if (!name || !name.textContent.trim()) return;
-
-      const dueCell = row.querySelector("td.dates, td.due, .due_date");
-      assignments.push({
-        name: name.textContent.trim(),
-        due_at: dueCell ? dueCell.textContent.trim() || null : null,
-        points_possible: null,
-      });
-    });
-
-    return assignments;
-  }
+  // Reading Canvas is shared with the all classes page: see lib/canvas.js.
+  const canvas = globalThis.SyllabusAI.canvas.createClient({
+    origin: window.location.origin,
+    fetch: (url, options) => fetch(url, options),
+    parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
+  });
+  const courses = globalThis.SyllabusAI.courses;
+  const markdown = globalThis.SyllabusAI.markdown;
 
   // --- Grades, straight from Canvas ---
   //
@@ -140,12 +53,14 @@
   async function fetchCanvasGrades(courseId) {
     gradeProblem = null;
 
-    const [groups, enrollment] = await Promise.all([
+    const [groups, enrollment, weighted] = await Promise.all([
       fetchAssignmentGroups(courseId),
       fetchCurrentScore(courseId),
+      // Without the setting the groups are taken at their word, as before.
+      canvas.weighted(courseId).catch(() => undefined),
     ]);
 
-    return { groups, official: enrollment };
+    return { groups, official: enrollment, weighted };
   }
 
   function noteGradeProblem(where, err) {
@@ -160,122 +75,24 @@
   // date off the assignment record beats one read out of prose.
   async function fetchAssignmentGroups(courseId) {
     try {
-      const raw = await canvasJson(
-        `/api/v1/courses/${courseId}/assignment_groups` +
-          "?include[]=assignments&include[]=submission&per_page=100"
-      );
-      if (!Array.isArray(raw)) {
-        noteGradeProblem("assignment_groups", new Error("unexpected response shape"));
-        return [];
-      }
-      if (raw.length === 0) {
+      const groups = await canvas.assignmentGroups(courseId);
+      if (groups.length === 0) {
         noteGradeProblem("assignment_groups", new Error("no assignment groups"));
-        return [];
       }
-
-      // Only marked work counts, and an instructor's drop rules are honoured,
-      // both of which live in lib/grades.js where they are tested.
-      return raw.map((group) => globalThis.SyllabusAI.grades.summariseGroup(group));
+      return groups;
     } catch (err) {
       noteGradeProblem("assignment_groups", err);
       return [];
     }
   }
 
-  // What Canvas itself says the grade is, which is the number the student sees
-  // on their own grades page and the one to trust over anything we recompute.
   async function fetchCurrentScore(courseId) {
     try {
-      const raw = await canvasJson(
-        `/api/v1/courses/${courseId}/enrollments?user_id=self&type[]=StudentEnrollment`
-      );
-      if (!Array.isArray(raw) || raw.length === 0) {
-        noteGradeProblem("enrollments", new Error("no student enrollment returned"));
-        return null;
-      }
-
-      const grades = raw[0].grades || {};
-      const score = grades.current_score;
-      return score === null || score === undefined
-        ? null
-        : { score: Number(score), letter: grades.current_grade || null };
+      return await canvas.currentScore(courseId);
     } catch (err) {
       noteGradeProblem("enrollments", err);
       return null;
     }
-  }
-
-  // A syllabus page that is nearly empty but links a file almost always means
-  // the real syllabus is a PDF the instructor uploaded. Common enough that not
-  // handling it would leave a lot of courses unusable.
-  // Attached files, and whether they look like the syllabus itself.
-  //
-  // There used to be a rule that the page had to be under a few hundred
-  // characters before the file was even looked for, on the theory that a page
-  // with real text on it was the syllabus. That is not how instructors write
-  // one: they put a paragraph, or a whole schedule, on the page and attach the
-  // document that actually answers everything. So the length rule is gone. If a
-  // course attaches a file, it gets read, and the page text is kept alongside
-  // rather than replaced.
-  const MAX_FILES = 4;
-
-  function findAttachedFiles(doc, courseId, deep) {
-    const links = [...doc.querySelectorAll("a[href]")];
-    const seen = new Set();
-    const found = [];
-
-    links.forEach((a) => {
-      const href = a.getAttribute("href") || "";
-      const label = (a.textContent || "").trim();
-      const title = a.getAttribute("title") || "";
-      const haystack = `${href} ${label} ${title}`.toLowerCase();
-
-      const isFile =
-        /\/files\/\d+/.test(href) || /\.(pdf|docx)(\?|$)/i.test(href);
-      if (!isFile) return;
-
-      // Word as well as PDF. A real course attaches its syllabus as a .docx,
-      // and while only PDFs counted, that course was answered from the one
-      // paragraph on the page.
-      const looksLikeDocument = /\.(pdf|docx)/i.test(haystack);
-      const namedLikeSyllabus = /syllab|course info|greensheet|outline/i.test(haystack);
-
-      // A normal read takes the document that announces itself as the syllabus.
-      // A deeper search takes every attachment, because the grading policy is
-      // often a separate file with a name nothing could have guessed.
-      if (!deep && !(looksLikeDocument || namedLikeSyllabus)) return;
-
-      const url = toDownloadUrl(href, courseId);
-      if (seen.has(url)) return;
-      seen.add(url);
-
-      found.push({ url, name: label || title || "attachment" });
-    });
-
-    // Most syllabus-looking first, so the cap keeps the useful ones.
-    found.sort((a, b) => {
-      const score = (f) => (/syllab/i.test(f.name + f.url) ? 0 : 1);
-      return score(a) - score(b);
-    });
-
-    return found.slice(0, MAX_FILES);
-  }
-
-  // A Canvas file link goes to a preview page, not to the file. Following it
-  // returns HTML, which pypdf then refuses, and the whole thing reads as "cannot
-  // read the syllabus". The bytes live at the download endpoint, and
-  // download_frd is what makes Canvas send the file rather than another redirect
-  // to the preview.
-  function toDownloadUrl(href, courseId) {
-    const url = new URL(href, location.origin);
-    const fileId = (url.pathname.match(/\/files\/(\d+)/) || [])[1];
-
-    if (!fileId) return url.href;
-
-    return new URL(
-      `/courses/${courseId}/files/${fileId}/download?download_frd=1`,
-      location.origin
-    ).href;
   }
 
   async function fetchFileAsBase64(url) {
@@ -286,41 +103,14 @@
     // works on instances that serve the bytes without a redirect, and it saves
     // a round trip when it does.
     try {
-      return await fetchFileHere(url);
+      return (await canvas.fetchDocument(url)).base64;
     } catch (err) {
       const viaWorker = await sendToBackground({ type: "FETCH_FILE", url });
       if (viaWorker.success) return viaWorker.data.base64;
-      throw new Error(viaWorker.error || err.message);
+      const failure = new Error(viaWorker.error || err.message);
+      if (viaWorker.code === "file_host_permission") failure.origin = viaWorker.origin;
+      throw failure;
     }
-  }
-
-  async function fetchFileHere(url) {
-    const resp = await fetch(url, { credentials: "same-origin" });
-    if (!resp.ok) throw new Error(`file returned ${resp.status}`);
-
-    const type = resp.headers.get("content-type") || "";
-    const buffer = await resp.arrayBuffer();
-
-    // Canvas answers a preview URL with a page rather than a file, and sending
-    // that on would fail later as an unreadable document, which says nothing
-    // useful. Check the first bytes, since a proxy can get the type wrong.
-    // %PDF- is a PDF; PK is a zip, which is what a .docx is.
-    const header = new TextDecoder().decode(new Uint8Array(buffer, 0, 5));
-    const isDocument = header === "%PDF-" || header.slice(0, 2) === "PK";
-    if (!isDocument) {
-      throw new Error(
-        `that link gave back ${type.split(";")[0] || "something"} rather than a document`
-      );
-    }
-
-    // Messages to the service worker are serialised as JSON, so the bytes have
-    // to travel as text. Chunked to avoid blowing the argument limit on apply.
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-    }
-    return btoa(binary);
   }
 
   // --- Service worker communication ---
@@ -351,7 +141,7 @@
 
   // Streams an answer over a long-lived port, invoking onToken as text arrives.
   // Resolves with the sources, or rejects so the caller can fall back to apiChat.
-  function apiChatStream(courseId, question, sessionId, onToken, onSources) {
+  function apiChatStream(courseId, question, sessionId, onToken, onSources, onBusy) {
     return new Promise((resolve, reject) => {
       let port;
       try {
@@ -371,6 +161,8 @@
         } else if (msg.type === "token") {
           receivedAnything = true;
           onToken(msg.content);
+        } else if (msg.type === "busy") {
+          onBusy(msg.seconds);
         } else if (msg.type === "reingested") {
           // The server had forgotten this course and rebuilt it from our copy.
           if (msg.summary) saveCache({ summary: msg.summary });
@@ -382,6 +174,7 @@
           const failure = new Error(msg.error || "stream failed");
           failure.code = msg.code;
           failure.retryAt = msg.retryAt;
+          failure.retryAfter = msg.retryAfter;
           reject(failure);
         }
       });
@@ -449,12 +242,16 @@
   const courseId = getCourseIdFromUrl();
   if (!courseId) return; // Not on a course page
 
-  const courseName = getCourseName();
+  // Replaced by the name the API gives, before anything is sent.
+  let courseName = globalThis.SyllabusAI.canvas.nameFromPage(document, courseId);
+  let nameReady = Promise.resolve();
   const sessionId = `canvas-${courseId}-${Date.now()}`;
   let isOpen = false;
   let isIngested = false;
   let isIngesting = false;
   let quotaBlock = null;
+  // Questions asked while the syllabus was still being read.
+  let waitingQuestions = [];
 
   // What this browser knows about the course: the syllabus it scraped and the
   // facts the server extracted from it. This is the copy of record. The server
@@ -462,35 +259,93 @@
   // makes that invisible, and it means the dates and the grade calculator still
   // work when the server cannot be reached at all.
   const CACHE_KEY = `course_${window.location.hostname}_${courseId}`;
-  const MAX_CACHED_COURSES = 15;
   let cached = {};
+  const store = courses.createStore(chrome.storage.local);
 
   function loadCache() {
     return new Promise((resolve) => {
       chrome.storage.local.get([CACHE_KEY], (result) => {
         cached = result[CACHE_KEY] || {};
+        if (!courses.isBadName(cached.courseName)) courseName = cached.courseName;
         isIngested = !!cached.syllabusText;
         resolve(cached);
       });
     });
   }
 
-  function saveCache(patch) {
-    cached = { ...cached, ...patch, updatedAt: Date.now() };
-    chrome.storage.local.set({ [CACHE_KEY]: cached }, pruneCache);
+  // Only the patch is written, over what is stored now: the all classes page or
+  // another tab may have changed this class since this tab read it. create is
+  // for reading a class that was not saved, the one time a record is made here.
+  // The store also keeps the number of saved classes within bounds.
+  function saveCache(patch, { create = false } = {}) {
+    const full = { ...patch, origin: window.location.origin };
+    cached = { ...cached, ...full, updatedAt: Date.now() };
+    return (create ? store.create : store.update)(CACHE_KEY, full).then((entry) => {
+      if (entry) cached = entry;
+    });
   }
 
-  // Local storage for an extension is capped, and a syllabus is a few kilobytes,
-  // so a student who takes four years of courses would eventually fill it.
-  function pruneCache() {
-    chrome.storage.local.get(null, (all) => {
-      const courses = Object.keys(all)
-        .filter((key) => key.startsWith("course_"))
-        .map((key) => ({ key, updatedAt: (all[key] || {}).updatedAt || 0 }))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
+  // What is written elsewhere is picked up, so this tab never sends old text.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const change = area === "local" && changes[CACHE_KEY];
+    // A read in progress here is putting cached together itself.
+    if (!change || isIngesting) return;
+    if (change.newValue) {
+      // This tab hears its own writes too, and those change nothing here.
+      const facts = (entry) => JSON.stringify([entry.syllabusText, entry.summary, entry.extraction]);
+      if (facts(change.newValue) !== facts(cached)) factsLoaded = false;
+      cached = change.newValue;
+      isIngested = !!cached.syllabusText;
+    } else {
+      // Removed or forgotten. Nothing of it is kept to be written back.
+      cached = {};
+      isIngested = false;
+      factsLoaded = false;
+      gradeRows = null;
+    }
+  });
 
-      const stale = courses.slice(MAX_CACHED_COURSES).map((c) => c.key);
-      if (stale.length > 0) chrome.storage.local.remove(stale);
+  async function findCourseName() {
+    try {
+      const name = await canvas.courseName(courseId);
+      if (!name) return;
+      courseName = name;
+    } catch (err) {
+      return; // The name from the page will do.
+    }
+    const label = document.querySelector("#syllabusai-panel .syllabusai-course");
+    if (label) label.textContent = courseName;
+    if (cached.syllabusText && courses.isBadName(cached.courseName)) saveCache({ courseName });
+  }
+
+  // A course saved by an earlier version gets its due days corrected, once.
+  async function upgradeSavedCourse() {
+    if (!courses.needsUpgrade(cached)) return;
+    if (!(await apiWake()).success) return;
+
+    const patch = await courses.upgradeRecord({
+      entry: cached,
+      courseId: parseInt(courseId),
+      client: canvas,
+      name: courseName,
+      ingest: (body) =>
+        sendToBackground({ type: "INGEST", ...body, canvasHost: window.location.hostname }),
+    });
+    if (patch) {
+      saveCache(patch);
+      factsLoaded = false;
+    }
+  }
+
+  // The all classes page has no Canvas page to read an address from, so each
+  // Canvas visited is noted for it.
+  function rememberOrigin() {
+    const key = globalThis.SyllabusAI.courses.ORIGINS_KEY;
+    chrome.storage.local.get([key], (result) => {
+      const origins = result[key] || [];
+      if (!origins.includes(window.location.origin)) {
+        chrome.storage.local.set({ [key]: [...origins, window.location.origin] });
+      }
     });
   }
 
@@ -524,6 +379,7 @@
           <button class="syllabusai-tab syllabusai-tab-active" data-tab="chat">Chat</button>
           <button class="syllabusai-tab" data-tab="facts">Course facts</button>
           <button class="syllabusai-tab" data-tab="grades">Grades</button>
+          <button class="syllabusai-all" type="button" title="Open every class in one page">All classes</button>
         </div>
         <div id="syllabusai-status"></div>
         <div id="syllabusai-messages"></div>
@@ -549,6 +405,9 @@
     document.getElementById("syllabusai-input").addEventListener("submit", handleSubmit);
     root.querySelectorAll(".syllabusai-tab").forEach((tab) => {
       tab.addEventListener("click", () => showTab(tab.dataset.tab));
+    });
+    root.querySelector(".syllabusai-all").addEventListener("click", () => {
+      sendToBackground({ type: "OPEN_ALL_CLASSES" });
     });
   }
 
@@ -612,6 +471,9 @@
         "SyllabusAI read this syllabus but could not pull the dates and grading " +
         "table out of it. That usually means they are in a table or a picture it " +
         "could not follow.";
+    } else if (cached.extraction === "deferred_busy") {
+      message.textContent =
+        "The dates and grading table are still on their way. Questions work in the meantime.";
     } else if (cached.extraction === "deferred_install_quota") {
       message.textContent =
         "You have read a lot of syllabi today, so the dates and grading table " +
@@ -789,71 +651,22 @@
 
     panel.textContent = "Reading your grades from Canvas...";
 
-    const { groups, official } = await fetchCanvasGrades(courseId);
+    const { groups, official, weighted } = await fetchCanvasGrades(courseId);
     officialGrade = official;
 
-    // Weighted grading: the categories and their weights come from Canvas, and
-    // so do the scores. Nothing to type in.
-    //
-    // Weights are scaled to the ones actually in play, and groups holding no
-    // assignments are dropped. A real course (CSE 330) reports weights adding
-    // to 231.8 percent because of placeholder groups, and taking those at face
-    // value told the student they had 124.8 percent still to play for.
-    const normalised = globalThis.SyllabusAI.grades.normaliseRows(groups);
-    if (normalised.rows.length > 0) {
-      gradeSource = "canvas";
-      weightsWereScaled = normalised.scaled ? normalised.listedTotal : null;
-      gradeRows = normalised.rows.map((g) => ({
-        name: g.name,
-        weight: g.weight,
-        rawWeight: g.rawWeight,
-        earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
-        fromCanvas: g.earnedPercent !== null,
-        graded: g.graded,
-        total: g.total,
-        dropped: g.dropped,
-      }));
-      renderGrades(panel);
-      return;
-    }
-
-    // Points based course: no category weights to work with, so treat every
-    // group as its share of the total points available.
-    const withPoints = groups.filter((g) => g.points.possible > 0);
-    const totalPossible = groups.reduce((sum, g) => sum + g.points.possible, 0);
-    if (withPoints.length > 0 && totalPossible > 0) {
-      gradeSource = "canvas-points";
-      weightsWereScaled = null;
-      gradeRows = withPoints.map((g) => ({
-        name: g.name,
-        weight: round1((g.points.possible / totalPossible) * 100),
-        earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
-        fromCanvas: g.earnedPercent !== null,
-        graded: g.graded,
-        total: g.total,
-      }));
-      renderGrades(panel);
-      return;
-    }
-
-    // Nothing usable from Canvas, so fall back to whatever the syllabus said and
-    // let the student fill in their own scores.
-    const grading = (cached.summary && cached.summary.grading) || [];
-    if (grading.length === 0) {
+    // Weights from Canvas, then points, then whatever the syllabus said, with
+    // the student filling in their own scores. See lib/grades.js.
+    const built = lib.gradeRows(groups, cached.summary && cached.summary.grading, { weighted });
+    if (built.source === "none") {
       panel.textContent =
         "Canvas has no grades for this course yet, and no grading breakdown was found in the syllabus, so there is nothing to work from here.";
       if (gradeProblem) panel.appendChild(gradeProblemNote());
       return;
     }
 
-    gradeSource = "syllabus";
-    weightsWereScaled = null;
-    gradeRows = grading.map((c) => ({
-      name: c.name,
-      weight: c.weight_percent,
-      earned: null,
-      fromCanvas: false,
-    }));
+    gradeSource = built.source;
+    weightsWereScaled = built.weightsScaled;
+    gradeRows = built.rows;
     renderGrades(panel);
   }
 
@@ -871,7 +684,7 @@
   const SOURCE_NOTE = {
     canvas: "Weights and scores came from Canvas. Change anything to try a what if.",
     "canvas-points":
-      "This course grades on points rather than weights, so each category is shown as its share of the points available.",
+      "This course grades on points rather than weights, so each category is shown as its share of all the points posted.",
     syllabus:
       "Canvas had no grades to read, so these weights came from the syllabus. Fill in what you have scored.",
   };
@@ -904,7 +717,7 @@
 
     const note = document.createElement("p");
     note.className = "syllabusai-grades-note";
-    note.textContent = SOURCE_NOTE[gradeSource];
+    note.textContent = `${SOURCE_NOTE[gradeSource]} A score you type counts as the final score for that whole category.`;
     panel.appendChild(note);
 
     // Say why rather than quietly behaving like the older version.
@@ -976,10 +789,10 @@
     targetInput.min = "0";
     targetInput.max = "150";
     targetInput.step = "1";
-    targetInput.value = targetGrade;
+    targetInput.value = targetGrade === null ? "" : targetGrade;
     targetInput.addEventListener("input", () => {
       const parsed = parseFloat(targetInput.value);
-      targetGrade = isNaN(parsed) ? 0 : parsed;
+      targetGrade = isNaN(parsed) ? null : parsed;
       renderVerdict();
     });
 
@@ -1039,11 +852,15 @@
         : "Canvas says";
     }
 
-    const lines = [
-      ["Where you stand", standing],
-      ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} percent of your final grade`],
-      ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`],
-    ];
+    const lines = [["Where you stand", standing]];
+    // Both of these are shares of the whole grade, which only mean something
+    // when the whole grade is listed.
+    if (lib.addsUp(asLibRows(gradeRows))) {
+      lines.push(
+        ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} percent of your final grade`],
+        ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`]
+      );
+    }
 
     lines.forEach(([label, value]) => {
       const line = document.createElement("p");
@@ -1098,7 +915,16 @@
 
   async function ingestCurrentCourse(deep = false) {
     isIngesting = true;
+    try {
+      await nameReady;
+      await readAndIngest(deep);
+    } finally {
+      isIngesting = false;
+      await answerWaiting();
+    }
+  }
 
+  async function readAndIngest(deep) {
     // The server sleeps when nobody is using it. Waking it takes about half a
     // minute, which is fine if the panel says that is what is happening.
     setStatus("loading", "Waking SyllabusAI up, this takes a moment the first time...");
@@ -1113,42 +939,29 @@
 
     setStatus("loading", "Reading your syllabus...");
 
-    let syllabusText;
-    let assignments = [];
-    const pdfs = [];
-    let pdfProblem = null;
+    // Whether there is a record to begin with: one that goes away while this
+    // runs was forgotten, and is not made again.
+    const before = await store.get(CACHE_KEY);
 
+    let read;
     try {
-      const page = await fetchSyllabus(courseId);
-      syllabusText = page.text;
-      assignments = await fetchAssignments(courseId, page.doc);
-
-      const attachments = findAttachedFiles(page.doc, courseId, deep);
-      if (attachments.length > 0) {
-        setStatus(
-          "loading",
-          attachments.length === 1
-            ? "Opening the attached syllabus..."
-            : `Opening ${attachments.length} attached files...`
-        );
-
-        for (const file of attachments) {
-          try {
-            pdfs.push(await fetchFileAsBase64(file.url));
-          } catch (err) {
-            // One attachment that will not open must not lose the others, or
-            // the page text, or the whole ingestion.
-            console.warn("[SyllabusAI] could not read", file.url, err);
-            pdfProblem = `${file.name}: ${err.message}`;
-          }
-        }
-      }
+      read = await canvas.readCourse(courseId, {
+        deep,
+        download: fetchFileAsBase64,
+        onFiles: (count) =>
+          setStatus(
+            "loading",
+            count === 1 ? "Opening the attached syllabus..." : `Opening ${count} attached files...`
+          ),
+      });
     } catch (err) {
       setStatus("error", "Could not read the syllabus from this page.");
       showRetry();
       isIngesting = false;
       return;
     }
+
+    const { syllabusText, assignments, files: pdfs, fileProblem: pdfProblem, needsOrigin } = read;
 
     if (!syllabusText && pdfs.length === 0) {
       setStatus(
@@ -1158,6 +971,7 @@
           : "This course has no syllabus page yet. Ask your professor, or try again once it is posted."
       );
       showRetry();
+      if (needsOrigin) offerPermission(needsOrigin);
       isIngesting = false;
       return;
     }
@@ -1193,14 +1007,29 @@
         syllabusText: pdfs.length > 0 ? result.data.text || "" : syllabusText,
         courseName,
         assignments,
+        version: courses.RECORD_VERSION,
         summary: result.data.summary || cached.summary || null,
+        missingFileOrigin: needsOrigin,
         // Why the facts are or are not there, so the Facts tab can say.
         extraction: result.data.extraction || null,
-      });
+        readAt: Date.now(),
+      }, { create: !before });
       factsLoaded = false;
 
       const deferred = (result.data.extraction || "").startsWith("deferred");
-      if (deferred) {
+      if (needsOrigin) {
+        // Said first: it is the one thing here the student can act on.
+        setStatus(
+          "error",
+          pdfs.length > 0
+            ? "One attached file is kept on another site and was not read."
+            : "Only the text on the page was read. The attached syllabus is kept on another site."
+        );
+        offerPermission(needsOrigin);
+      } else if (result.data.extraction === "deferred_busy") {
+        setStatus("notice", "Ready for questions. The dates and grading table are still on their way.");
+        collectFactsLater(result.data.retry_after);
+      } else if (deferred) {
         // Questions still work: indexing is free and only reading the dates and
         // the grading table out of the syllabus costs anything.
         setStatus(
@@ -1216,10 +1045,17 @@
           `Only the text on the page was read. The attached syllabus would not open (${pdfProblem}).`
         );
         showRetry();
+      } else if (waitingQuestions.length > 0) {
+        // Its answer is about to appear. A strip inviting a question would only
+        // shorten the conversation and cut off the top of it.
+        setStatus("hidden", "");
       } else {
         setStatus("success", "Ready. Ask anything about this course.");
         setTimeout(() => setStatus("hidden", ""), 3000);
       }
+    } else if (result.code === "busy") {
+      setStatus("notice", "SyllabusAI is busy right now. Try again in a minute.");
+      showRetry();
     } else if (result.code === "install_quota" || result.code === "global_budget") {
       applyQuotaBlock(result);
     } else {
@@ -1256,10 +1092,39 @@
     renderMessage("user", question);
 
     if (!isIngested) {
-      renderMessage("assistant", "Please wait, the syllabus is still being processed.");
+      waitingQuestions.push(question);
+      renderMessage("assistant", "I will answer as soon as your syllabus has been read.");
+      // Nothing is reading it, so the last try failed: try again.
+      if (!isIngesting) ingestCurrentCourse();
       return;
     }
 
+    await answerQuestion(question);
+  }
+
+  async function answerWaiting() {
+    const questions = waitingQuestions;
+    waitingQuestions = [];
+    if (questions.length === 0) return;
+
+    if (!isIngested) {
+      putBack(questions.join(" "));
+      renderMessage(
+        "assistant",
+        "Your syllabus could not be read, so your question is back in the box. Send it again once reading works."
+      );
+      return;
+    }
+
+    for (const question of questions) await answerQuestion(question);
+  }
+
+  function putBack(question) {
+    const input = document.getElementById("syllabusai-text");
+    input.value = [question, input.value].join(" ").trim();
+  }
+
+  async function answerQuestion(question) {
     // Show typing indicator
     const typingId = showTyping();
 
@@ -1272,7 +1137,7 @@
         bubble = createAssistantBubble();
       }
       answer += token;
-      bubble.contentEl.textContent = answer;
+      bubble.contentEl.replaceChildren(markdown.render(document, answer));
       scrollToBottom();
     };
 
@@ -1282,13 +1147,20 @@
         question,
         sessionId,
         appendToken,
-        () => {}
+        () => {},
+        (seconds) => showBusy(typingId, seconds)
       );
       if (bubble && sources && sources.length > 0) {
         bubble.el.appendChild(buildSourcesEl(sources));
         scrollToBottom();
       }
     } catch (err) {
+      if (err.code === "busy") {
+        removeTyping(typingId);
+        if (bubble) bubble.el.remove();
+        stillBusy(question);
+        return;
+      }
       if (err.code === "install_quota" || err.code === "global_budget") {
         removeTyping(typingId);
         if (bubble) bubble.el.remove();
@@ -1304,6 +1176,8 @@
 
       if (result.success) {
         renderMessage("assistant", result.data.answer, result.data.sources);
+      } else if (result.code === "busy") {
+        stillBusy(question);
       } else if (
         result.code === "install_quota" ||
         result.code === "global_budget"
@@ -1317,6 +1191,39 @@
         );
       }
     }
+  }
+
+  function showBusy(typingId, seconds) {
+    const typing = document.querySelector(`#${typingId} .syllabusai-msg-content`);
+    if (typing) typing.textContent = `SyllabusAI is busy right now. Trying again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+    scrollToBottom();
+  }
+
+  function stillBusy(question) {
+    putBack(question);
+    renderMessage("assistant", "SyllabusAI is still busy. Your question is back in the box. Send it again in a minute.");
+  }
+
+  // The class is indexed and can be asked about. Its dates and grading table
+  // are asked for again when the model has room.
+  const FACT_TRIES = 10;
+
+  function collectFactsLater(seconds, tries = FACT_TRIES) {
+    setTimeout(async () => {
+      if (isIngesting || cached.extraction !== "deferred_busy") return;
+      const result = await apiIngest(courseId, courseName, cached.syllabusText, cached.assignments);
+      const extraction = result.success ? result.data.extraction : null;
+      const busy = extraction === "deferred_busy" || result.code === "busy";
+
+      if (busy && tries > 1) {
+        collectFactsLater(result.success ? result.data.retry_after : result.retryAfter, tries - 1);
+        return;
+      }
+      if (!result.success || busy) return;
+      saveCache({ summary: result.data.summary || null, extraction });
+      factsLoaded = false;
+      setStatus("hidden", "");
+    }, (seconds || 20) * 1000);
   }
 
   function createAssistantBubble() {
@@ -1348,15 +1255,10 @@
       type.className = "syllabusai-source-type";
       type.textContent = src.source_type;
 
-      const score = document.createElement("span");
-      score.className = "syllabusai-source-score";
-      score.textContent = src.score;
-
       const body = document.createElement("p");
       body.textContent = src.content;
 
       wrap.appendChild(type);
-      wrap.appendChild(score);
       wrap.appendChild(body);
       details.appendChild(wrap);
     });
@@ -1381,7 +1283,6 @@
       sources.forEach((src) => {
         html += `<div class="syllabusai-source">
           <span class="syllabusai-source-type">${escapeHtml(src.source_type)}</span>
-          <span class="syllabusai-source-score">${src.score}</span>
           <p>${escapeHtml(src.content)}</p>
         </div>`;
       });
@@ -1389,6 +1290,9 @@
     }
 
     bubble.innerHTML = html;
+    if (role === "assistant") {
+      bubble.querySelector(".syllabusai-msg-content").replaceChildren(markdown.render(document, content));
+    }
     container.appendChild(bubble);
     container.scrollTop = container.scrollHeight;
   }
@@ -1419,6 +1323,22 @@
     }
     status.className = `syllabusai-status syllabusai-status-${type}`;
     status.textContent = message;
+  }
+
+  // Canvas keeps files on hosts that differ by school. The click is passed to
+  // the service worker, which can ask Chrome for that one host.
+  function offerPermission(origin) {
+    const button = document.createElement("button");
+    button.className = "syllabusai-retry syllabusai-grant";
+    button.type = "button";
+    button.textContent = `Allow files from ${new URL(origin).hostname}`;
+    button.addEventListener("click", async () => {
+      const result = await sendToBackground({ type: "GRANT_ORIGIN", origin });
+      if (result.success) reingest(false);
+    });
+    const status = document.getElementById("syllabusai-status");
+    status.appendChild(document.createTextNode(" "));
+    status.appendChild(button);
   }
 
   // Offers a way out of a stuck state: the server was down, or the syllabus
@@ -1533,5 +1453,11 @@
   //
   // The cache is read before the widget exists, so a course this browser has
   // seen before opens straight into a usable panel rather than re-scraping.
-  loadCache().then(createWidget);
+  rememberOrigin();
+  loadCache().then(() => {
+    createWidget();
+    nameReady = findCourseName();
+    nameReady.then(upgradeSavedCourse);
+    if (cached.extraction === "deferred_busy") collectFactsLater(1);
+  });
 })();

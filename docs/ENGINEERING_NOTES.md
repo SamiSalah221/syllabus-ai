@@ -10,6 +10,7 @@ follow from them are in `CLAUDE.md`; the design choices are in `DECISIONS.md`.
 - Where dates come from now (2026-08-05)
 - The attached file is usually the syllabus (corrected 2026-08-06)
 - A syllabus page that is one link to a PDF (2026-08-05)
+- The all classes page (2026-12-22)
 - Two ways the extension says the server is down when it is not (2026-08-05)
 - The extension tabs were never actually visible (2026-08-05)
 - Testing the extension without loading it into Chrome (2026-08-05)
@@ -31,6 +32,38 @@ follow from them are in `CLAUDE.md`; the design choices are in `DECISIONS.md`.
 - Hosting (Phase 6, deployed 2026-08-04)
 - Verification notes
 - Provider and streaming notes (Phase 1)
+
+## The all classes page (2026-12-22)
+
+`extension/dashboard.html` shows every class. The reading of Canvas moved from
+`content.js` to `lib/canvas.js`, so the panel and the page share one copy, and
+`lib/page.js` holds what the page does, with no markup in it.
+
+Measured in Chromium with the unpacked extension, and checked on every run of
+`scripts/check_extension.py`:
+
+- **An extension page sends SameSite=Lax cookies** to a host it has permission
+  for (`Sec-Fetch-Site: none`), and so does the service worker. No content script
+  relay is needed.
+- **A redirect cannot be inspected.** `redirect: "manual"` is opaque even with
+  host permission. To name the file host that needs permission, the worker asks
+  Canvas: `/api/v1/files/<id>/public_url`. Proved on the mock only.
+- **`permissions.request` works from a panel click.** The click travels through
+  `runtime.sendMessage`, so the worker can ask if it does so before awaiting
+  anything. Without a click it throws "must be called during a user gesture".
+  Allow was pressed in a real prompt and the redirected download then worked.
+
+Found on real Canvas the same day:
+
+- **A due time is a UTC instant.** 11:59 PM in Arizona is the next day in UTC.
+  Assignment rows carry `due_on` and `due_time` in the student's zone, and saved
+  courses are versioned so old ones are sent again once.
+- **The first breadcrumb is "My Dashboard".** The course name comes from the API.
+- **Years of courses stay "active".** Term dates decide what is current.
+
+Self hosted schools switched on from the popup were registered with `content.js`
+alone, without the libraries it needs. The list is now
+`courses.CONTENT_SCRIPTS`, and an update refreshes existing registrations.
 
 ## Serving many students from one deployment (2026-08-05)
 

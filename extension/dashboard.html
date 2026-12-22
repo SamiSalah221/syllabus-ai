@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>All my classes: SyllabusAI</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.2 14.5 13.5h-13L8 2.2Z"/><path d="M8 6.6v3.2M8 11.6v.1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+    <symbol id="i-page" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12 4.6v9.6H4z"/><path d="M9 1.8v3h3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M6.3 6.4a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.9.7-.9 1.3M8 11.3v.1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.4v3.6M8 5v.1"/></symbol>
+  </svg>
+
+  <header class="wrap top">
+    <span class="brand">SyllabusAI</span>
+    <span id="term" class="term"></span>
+    <div class="askbox">
+      <form id="ask" class="ask" role="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-ask"></use></svg>
+        <label class="vh" for="question">Ask a question across all of your classes</label>
+        <input id="question" type="text" maxlength="2000" required autocomplete="off" placeholder="Ask your classes a question" />
+        <button type="submit" id="ask-send">Ask</button>
+      </form>
+      <p id="ask-status" role="status"></p>
+      <button type="button" id="answer-open" class="linkbtn" hidden>Show the answer</button>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <div id="grant" class="notice" hidden></div>
+    <div id="problems" role="status"></div>
+
+    <div class="head">
+      <div>
+        <h1 id="week-title">Your week</h1>
+        <p id="week-sum" class="sum" role="status">Loading your classes.</p>
+      </div>
+      <div class="weeknav" id="weeknav" hidden>
+        <button class="btn btn-icon" type="button" id="week-prev" aria-label="Previous week"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg></button>
+        <button class="btn" type="button" id="week-now">This week</button>
+        <button class="btn btn-icon" type="button" id="week-next" aria-label="Next week"><svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
+      </div>
+    </div>
+
+    <nav id="standing" class="standing" aria-label="Grades by class" hidden></nav>
+
+    <section id="readbar" class="readbar" aria-label="Reading your classes" hidden>
+      <div class="readbar-head">
+        <p id="readbar-text"></p>
+        <button class="btn btn-primary" type="button" id="read-all">Read every class</button>
+        <button class="btn" type="button" id="cancel" hidden>Cancel</button>
+      </div>
+      <ul id="progress" aria-live="polite"></ul>
+      <p id="run-end" role="status" tabindex="-1"></p>
+      <button class="btn" type="button" id="read-on" hidden>Keep reading for questions only</button>
+    </section>
+    <p id="facts-status" role="status"></p>
+
+    <div id="timeline">
+      <section id="late" class="late" aria-labelledby="h-late" data-group="overdue" hidden></section>
+      <div id="spread" class="spread"></div>
+      <section id="later" class="later" aria-labelledby="h-later" hidden></section>
+    </div>
+
+    <section class="classes" id="classes" aria-labelledby="h-classes">
+      <div class="sec-head">
+        <h2 id="h-classes">Classes</h2>
+        <p id="classes-sum"></p>
+        <label class="older"><input id="older" type="checkbox" /> Include classes from older terms</label>
+      </div>
+      <table id="class-table" hidden>
+        <thead>
+          <tr>
+            <th scope="col">Class</th>
+            <th scope="col" class="num">Grade in Canvas</th>
+            <th scope="col">Syllabus</th>
+            <th scope="col"><span class="vh">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="class-rows"></tbody>
+      </table>
+      <div class="addrow" id="addrow">
+        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+        <span><b>Add a class that is not in Canvas.</b> Drop a PDF or Word file here, or paste the text.</span>
+        <button type="button" class="btn" id="add-open">Add a class</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="whatif-sheet" class="drawer" aria-labelledby="whatif-title"></dialog>
+
+  <dialog id="answer-sheet" class="drawer wide" aria-labelledby="answer-title">
+    <div class="sheet-body">
+      <button type="button" class="btn btn-icon close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+      <p class="eyebrow" id="answer-eyebrow">Your question</p>
+      <h2 id="answer-title"></h2>
+      <p id="answer-state" role="status"></p>
+      <p id="answer-countdown" aria-hidden="true"></p>
+      <p id="answer-announce" class="vh" role="status"></p>
+      <div id="answer"></div>
+      <p id="skipped" class="fine" role="status"></p>
+      <table id="sources-table" hidden>
+        <caption>Where this came from</caption>
+        <thead><tr><th scope="col">Class</th><th scope="col">Passage</th></tr></thead>
+        <tbody id="sources"></tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <dialog id="add-sheet" class="dialog" aria-labelledby="add-title">
+    <form id="add" class="sheet-body" novalidate>
+      <button type="button" class="btn btn-icon close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+      <h2 id="add-title">Add a class that is not in Canvas</h2>
+      <div class="field">
+        <label for="add-name">Class name</label>
+        <input id="add-name" type="text" maxlength="120" autocomplete="off" placeholder="For example, ART 115: Ceramics" />
+      </div>
+      <div class="drop" id="drop">
+        <p id="drop-text">Drop a PDF or Word file here</p>
+        <button type="button" class="btn" id="choose">Choose a file</button>
+        <input type="file" class="manual-file" accept=".pdf,.docx" tabindex="-1" aria-hidden="true" />
+      </div>
+      <div class="field">
+        <label for="add-text">Or paste the syllabus text</label>
+        <textarea id="add-text" class="manual-text"></textarea>
+      </div>
+      <p class="fine">A class added this way has syllabus dates only: no Canvas assignments and no grades. If you add a file and text, the file is used.</p>
+      <p class="manual-status" role="status"></p>
+      <div class="confirm" id="confirm" hidden>
+        <p id="confirm-text"></p>
+        <button type="button" class="btn" id="keep">Keep it</button>
+        <button type="button" class="btn btn-danger" id="remove-yes">Remove</button>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="linkbtn danger" id="remove" hidden>Remove this class</button>
+        <button type="button" class="btn" id="add-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="add-save">Add class</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p id="announce" class="vh" role="status"></p>
+
+  <script src="lib/net.js"></script>
+  <script src="lib/grades.js"></script>
+  <script src="lib/canvas.js"></script>
+  <script src="lib/courses.js"></script>
+  <script src="lib/markdown.js"></script>
+  <script src="lib/timeline.js"></script>
+  <script src="lib/readall.js"></script>
+  <script src="lib/page.js"></script>
+  <script src="page/model.js"></script>
+  <script src="page/week.js"></script>
+  <script src="page/classes.js"></script>
+  <script src="page/sheets.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>
