@@ -23,50 +23,46 @@ Ask questions about your Canvas syllabus and get answers with the exact passage 
 ## Detailed description
 
 ```
-Every answer is already in the syllabus. Finding it is the annoying part.
+Every answer is already in the syllabus. Finding it is the hard part.
 
-SyllabusAI adds a chat panel to your Canvas course pages. Ask when the midterm is,
-what happens if you hand something in late, or how much the final is worth, and get
-an answer back with the passage of the syllabus it came from, so you can check it.
+SyllabusAI reads the syllabi in your Canvas courses and answers questions about them.
+Ask when the midterm is, what happens if you hand something in late, or how much the
+final is worth. You get an answer and the passage it came from, so you can check it.
+
+One page shows all of your classes together. This week and next week are laid out day
+by day, with what is due, what is late, and what you have already turned in. Dates
+that appear only in a syllabus sit beside the ones Canvas knows about, and each one
+says where it came from.
 
 Install it and it works. There is no account, no API key, and nothing to run on your
 own computer.
 
-It also pulls out the things worth having as a list rather than a conversation: every
-key date, taken from Canvas itself where Canvas knows them, the grading breakdown, and
-a calendar file you can import so your deadlines show up alongside everything else.
-There is a grade calculator too, for the week fourteen question of what you need on the
-final.
-
-SyllabusAI is free and runs on a free plan, which means there is a limit on how many
-questions it can answer in a day across everyone using it. If you reach it, it tells
-you when it resets, and your dates and your grade calculator keep working in the
-meantime.
-
 What it does:
-- Answers questions about the syllabus of whatever Canvas course you are on
-- Shows the passage behind every answer, so you can verify it
-- Says it does not know instead of inventing a date it cannot find
-- Reads syllabi that are uploaded as a PDF, not just typed into the page
-- Lists key dates and grading weights, and exports deadlines as a calendar file
-- Fills in the grade calculator from your actual Canvas scores, and works out what
-  you need on what is left to hit the grade you want. Your scores stay in your
-  browser and are never sent anywhere.
-- Streams answers as they are written
+- Answers questions about one class, or across all of your classes at once
+- Shows the passage behind every answer
+- Says it does not know when the syllabus does not say
+- Reads syllabi typed into Canvas and syllabi attached as PDF or Word files
+- Shows every deadline and every current grade on one page
+- Lets you add a class that is not in Canvas, from a file or pasted text
+- Exports the dates in a class as a calendar file
+- Works out what you need on the remaining work to reach the grade you want
 
-What it does not do:
-- No analytics, no tracking, no advertising
-- No account, no sign up, no password
-- No reading of anything except the syllabus of the course you are looking at
+What to know before you install:
+- It runs on a free plan shared by everyone who uses it, so there is a limit on how
+  many questions it can answer in a day. When the limit is reached, it tells you.
+  Your saved dates and the grade calculator keep working.
+- It reads what your instructor wrote. If a date matters, check the passage.
 
-Your syllabus is kept in your browser. The server holds it only while it is answering
-and forgets it when it goes to sleep. You are identified by a random number your
-browser made up, and nothing else: not your name, your email, or your Canvas account.
-The privacy policy says exactly where the text goes and who sees it.
+Your privacy:
+- Your grades are read from Canvas, shown to you, and never sent anywhere
+- Your syllabi are kept in your browser. The server holds a copy only while it is
+  answering, and forgets it when it goes to sleep
+- There are no ads, no sign up, and no analytics service. The server keeps a count of
+  how often it is used, with no questions, names, or course names in it
+- Everything the extension reads, and everywhere it goes, is in the privacy policy
 
-SyllabusAI is open source under the MIT licence, and its retrieval quality is measured
-against a published set of test questions rather than asserted. Code, the numbers, and
-the privacy policy are at:
+SyllabusAI is an independent project. It is not affiliated with Instructure or with
+any university. It is open source under the MIT licence:
 https://github.com/SamiSalah221/syllabus-ai
 ```
 
@@ -75,8 +71,9 @@ https://github.com/SamiSalah221/syllabus-ai
 **Single purpose**
 
 ```
-Answer a student's questions about the syllabus of the Canvas course page they are
-viewing, using the text of that syllabus.
+Help a student understand and keep up with the syllabi of their own classes: answer
+questions from the syllabus text, and show the dates and grades of those classes
+together in one place.
 ```
 
 **Permission justifications**
@@ -112,8 +109,11 @@ the user just granted would have no effect until the browser restarted.
 
 ```
 The extension reads the syllabus from the Canvas course page the user is viewing and
-injects the chat panel into that page. Most Canvas instances are served from
-instructure.com subdomains, and canvas.asu.edu is a large one that is not.
+injects the chat panel into that page. When the user opens the page that shows all of
+their classes, it also reads the list of their current courses, and the syllabus,
+assignments, and their own scores in each, using the Canvas session they are already
+signed in to. Most Canvas instances are served from instructure.com subdomains, and
+canvas.asu.edu is a large one that is not.
 ```
 
 Optional host permission, `https://*/*`
@@ -124,7 +124,9 @@ there is no published list of them to enumerate in advance. This permission is n
 requested at install time. It is requested one origin at a time, from a button in the
 popup, while the user is looking at the site they want to enable, and the content
 script checks that the page is genuinely Canvas before injecting anything. A student
-whose school uses a listed address never sees the request at all.
+whose school uses a listed address does not see that request. Some schools keep
+attached files on a separate address. The same permission is then requested for that
+one address, from a button the student presses, so the attached syllabus can be read.
 ```
 
 The hosted server address
@@ -139,11 +141,12 @@ The user can point it at their own server instead in the advanced settings.
 
 **Data usage disclosures**
 
-- Website content: collected. The syllabus of the course the user is viewing and the
-  questions they type are sent to the SyllabusAI server, and from there to the model
+- Website content: collected. The syllabi of the user's own courses, the assignment
+  names and due dates in them, any syllabus the user adds by hand, and the questions
+  they type are sent to the SyllabusAI server, and from there to the model
   provider that writes the answer. Used only for that.
-- The user's own scores in that course are read from Canvas to fill in the grade
-  calculator. They are processed entirely on the user's device, are never
+- The user's own scores are read from Canvas to show their grades and fill in the
+  grade calculator. They are processed entirely on the user's device, are never
   transmitted to the SyllabusAI server or to the model provider, and are not stored.
 - Not sold to third parties. Not used for advertising, credit assessment, or lending.
 - Not used for any purpose unrelated to the extension's single purpose.
