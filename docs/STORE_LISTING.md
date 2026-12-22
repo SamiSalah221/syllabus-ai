@@ -146,6 +146,18 @@ server so it can produce an answer. This is the default and requires no configur
 The user can point it at their own server instead in the advanced settings.
 ```
 
+The dashboard has one box for every site, limited to 1,000 characters. Paste this there:
+
+```
+instructure.com and canvas.asu.edu: read the syllabus, assignments, due dates and the user's own scores in their Canvas courses, with the session they are already signed in to, and show the panel on course pages.
+
+inscloudgate.net, instructuremedia.com and instructure-uploads.s3.amazonaws.com: Canvas keeps attached files here. Needed to read a syllabus attached as a PDF or Word file.
+
+azurecontainerapps.io (one address): the SyllabusAI server. Syllabus text and questions go here to be answered. Scores are never sent.
+
+https://*/* is optional and never requested at install. Universities host Canvas at their own addresses and no list of them exists. One address at a time is requested, from a button the user presses: their school's Canvas, or the server where their school keeps attached files.
+```
+
 **Remote code**: No. All code is contained in the package.
 
 **Data usage disclosures**
@@ -160,9 +172,11 @@ The user can point it at their own server instead in the advanced settings.
 - Not sold to third parties. Not used for advertising, credit assessment, or lending.
 - Not used for any purpose unrelated to the extension's single purpose.
 
+- Authentication information: collected, only because of the optional field for the
+  user's own Groq key. The key passes through the server to Groq and is not kept there.
+
 Everything else on the disclosure list (personal information, health, financial,
-authentication, personal communications, location, activity tracking) is **not
-collected**.
+personal communications, location, activity tracking) is **not collected**.
 
 **Privacy policy URL**
 
@@ -173,6 +187,18 @@ https://samisalah221.github.io/syllabus-ai/privacy.html
 Enable GitHub Pages first: Settings, Pages, deploy from branch `main`, folder
 `/docs`. Confirm the page loads before submitting, because a policy URL that 404s is
 a rejection.
+
+## Test instructions tab
+
+No credentials. Additional instructions (500 characters max):
+
+```
+No account is needed to test the main features.
+1. Click the SyllabusAI icon, then "Open all my classes".
+2. Press "Add a class", type any name, paste any course syllabus text (or drop a PDF), and save.
+3. Its dates appear on the page. Ask a question in the box at the top right. The answer shows the passage it came from.
+The panel on course pages and the grades need a student account on a Canvas site. The first answer can take up to a minute while the server wakes up.
+```
 
 ## Assets needed
 
