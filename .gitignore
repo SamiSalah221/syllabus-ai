@@ -50,3 +50,7 @@ build/
 
 # Docker
 docker-compose.override.yml
+
+# Notes about one machine
+CLAUDE.local.md
+HANDOFF.md

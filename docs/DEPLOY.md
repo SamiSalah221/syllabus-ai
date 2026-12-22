@@ -179,8 +179,8 @@ tuned on a running app without a rebuild:
 
 ```bash
 az containerapp update --name syllabusai --resource-group syllabusai \
-  --set-env-vars GLOBAL_DAILY_TOKEN_BUDGET=90000 INSTALL_DAILY_CHATS=15 \
-                 INSTALL_DAILY_INGESTS=4 MAX_TENANT_COLLECTIONS=300
+  --set-env-vars GLOBAL_DAILY_TOKEN_BUDGET=180000 INSTALL_DAILY_CHATS=15 \
+                 INSTALL_DAILY_INGESTS=25 MAX_TENANT_COLLECTIONS=300
 ```
 
 `GET /metrics` reports what has been spent today, how many installs are active, and
@@ -266,11 +266,10 @@ When the email arrives, in order:
 |---|---|---|
 | Azure Container Apps | Yes, plus student credit | No credit card with a student email |
 | Google Cloud Run | Yes, same size grant | Needs a card on file even to stay at zero |
-| Hugging Face Spaces | No, needs Pro at 9 dollars a month | Docker Spaces became paid. Recognisable domain for AI roles |
+| Hugging Face Spaces | No, needs Pro at 9 dollars a month | Docker Spaces became paid. |
 | Render free tier | No | 512 MB, which this does not fit in |
 
-Hugging Face is still the option a recruiter recognises fastest. If the subscription
-is worth that to you, the same `Dockerfile` works: create a Docker Space, add
+If the Hugging Face subscription is worth it to you, the same `Dockerfile` works: create a Docker Space, add
 `OPENAI_COMPAT_API_KEY` as a secret, and put this at the top of the README the Space
 builds from:
 

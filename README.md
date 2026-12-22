@@ -507,9 +507,9 @@ syllabus-ai/
 ├── static/index.html       Demo page, no build step
 ├── scripts/                Extension packaging, and a fake Canvas to test against
 ├── tests/                  pytest, with a coverage floor of 85 percent
-├── docs/                   Deployment, store listing, privacy policy
+├── docs/                   Engineering notes, deployment, store listing, privacy policy
 ├── DECISIONS.md            Why it is built this way, including what was removed
-└── CLAUDE.md               Notes for whoever works on this next
+└── CLAUDE.md               Short briefing and rules for working on it
 ```
 
 ## Reading further
@@ -517,8 +517,9 @@ syllabus-ai/
 - [DECISIONS.md](DECISIONS.md) covers why each choice was made, what the numbers
   were, and what got deleted for failing to earn its place.
 - [docs/DEPLOY.md](docs/DEPLOY.md) covers putting the demo on a free host.
-- [CLAUDE.md](CLAUDE.md) holds the findings that would otherwise be rediscovered the
-  hard way.
+- [docs/ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md) holds what broke, how it
+  was proved, and what changed, including the outage and the bugs only real Canvas
+  could show.
 
 ## License
 
