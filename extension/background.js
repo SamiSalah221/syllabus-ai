@@ -1,4 +1,4 @@
-importScripts("lib/net.js");
+importScripts("lib/net.js", "lib/canvas.js", "lib/courses.js", "lib/chatall.js");
 
 // The hosted server, so the extension works the moment it is installed. No
 // account, no API key, no local backend. The popup can point somewhere else for
@@ -30,6 +30,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 
   if (details.reason !== "update") return;
 
+  await refreshRegisteredSites();
+
   const { backendUrl } = await chrome.storage.local.get(["backendUrl"]);
   if (isLocalAddress(backendUrl)) {
     // It was the old default rather than a choice: version 1 had no hosted
@@ -59,16 +61,8 @@ async function buildHeaders(canvasHost) {
   return headers;
 }
 
-// The server answers a quota refusal and a missing course with a code rather
-// than prose, because the widget reacts to them differently: one is shown to the
-// student, the other is repaired without them noticing.
-function readError(status, payload) {
-  const detail = payload && payload.detail;
-  if (detail && typeof detail === "object" && detail.code) {
-    return { code: detail.code, error: detail.detail, retryAt: detail.retry_at };
-  }
-  return { code: `http_${status}`, error: (detail || `HTTP ${status}`).toString() };
-}
+// Turns a refusal into a code and a sentence, see lib/net.js.
+const { readError, originPattern, retryBusy, streamError } = SyllabusAI.net;
 
 const OFFLINE_MESSAGE =
   "SyllabusAI cannot be reached right now. Check your connection and try again.";
@@ -151,6 +145,21 @@ async function withReingest(message, attempt) {
   return attempt();
 }
 
+// One question about one course, waiting out a busy model.
+async function streamChatPatiently(port, message) {
+  let gone = false;
+  port.onDisconnect.addListener(() => {
+    gone = true;
+  });
+  await retryBusy((post) => streamChat({ postMessage: post }, message), {
+    post: (event) => {
+      if (!gone) port.postMessage(event);
+    },
+    wait: waitAwake,
+    stopped: () => gone,
+  });
+}
+
 async function streamChat(port, message) {
   const { backendUrl } = await getSettings();
 
@@ -216,7 +225,8 @@ async function streamChat(port, message) {
         }
 
         try {
-          port.postMessage(JSON.parse(payload));
+          const event = JSON.parse(payload);
+          port.postMessage(event.type === "error" ? streamError(event) : event);
         } catch (err) {
           // A partial frame is not fatal, skip it.
         }
@@ -322,51 +332,129 @@ async function ingestPdf(message) {
 // The cookie goes with the request because the file belongs to the student and
 // Canvas will not hand it over otherwise.
 async function fetchCourseFile(url) {
-  let response;
+  const client = SyllabusAI.canvas.createClient({
+    origin: new URL(url).origin,
+    fetch: (target, options) => fetch(target, options),
+    credentials: "include",
+  });
+
   try {
-    response = await fetch(url, { credentials: "include" });
+    return { success: true, data: await client.fetchDocument(url) };
   } catch (err) {
+    if (err instanceof SyllabusAI.canvas.CanvasError) {
+      return { success: false, error: err.message };
+    }
+
     // A worker fetch fails this way when the redirect lands on a host this
-    // extension has no permission for. Naming the host is the difference
-    // between a fixable report and "it does not work".
-    let host = "that server";
-    try {
-      host = new URL(url).host;
-    } catch (ignored) {
-      host = "that server";
+    // extension has no permission for. Naming that host is what lets the
+    // student allow it.
+    const origin = await blockedOrigin(client, url);
+    if (origin) {
+      return {
+        success: false,
+        code: "file_host_permission",
+        origin,
+        error: `SyllabusAI does not have permission to open files from ${new URL(origin).hostname} yet.`,
+      };
     }
     return {
       success: false,
-      error: `could not reach ${host} for that file (${err.message || err})`,
+      error: `could not reach ${new URL(url).host} for that file (${err.message || err})`,
     };
   }
+}
 
-  if (!response.ok) {
-    return { success: false, error: `that file returned ${response.status}` };
+// The redirect itself cannot be inspected from a browser, so Canvas is asked
+// where the file lives. Returns that origin only if it is not allowed yet.
+async function blockedOrigin(client, url) {
+  try {
+    const fileId = SyllabusAI.canvas.fileIdOf(url);
+    const target = fileId ? await client.publicFileUrl(fileId) : url;
+    if (!target) return null;
+    const allowed = await chrome.permissions.contains({ origins: [originPattern(target)] });
+    return allowed ? null : new URL(target).origin;
+  } catch (err) {
+    return null;
   }
+}
 
-  const buffer = await response.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const header = String.fromCharCode.apply(null, bytes.subarray(0, 5));
+function openAllClasses(query = "") {
+  return chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") + query });
+}
 
-  // A preview URL answers with a page rather than a file, and sending that on
-  // would fail later as an unreadable document, which says nothing useful.
-  const isDocument = header === "%PDF-" || header.slice(0, 2) === "PK";
-  if (!isDocument) {
-    const type = (response.headers.get("content-type") || "").split(";")[0];
-    return {
-      success: false,
-      error: `that link gave back ${type || "something"} rather than a document`,
-    };
+// Sites a student turned on by hand were registered with the script list of the
+// version they had then, and an update has to bring that list up to date.
+async function refreshRegisteredSites() {
+  const registered = await chrome.scripting.getRegisteredContentScripts();
+  const stale = registered.filter((script) => script.id.startsWith("site-"));
+  if (stale.length === 0) return;
+  await chrome.scripting.updateContentScripts(
+    stale.map((script) => ({ id: script.id, js: SyllabusAI.courses.CONTENT_SCRIPTS }))
+  );
+}
+
+// A worker with nothing happening is stopped after thirty seconds, so a long
+// wait has to keep touching the extension API.
+async function waitAwake(ms) {
+  for (let waited = 0; waited < ms; waited += 10000) {
+    await sleep(Math.min(10000, ms - waited));
+    await chrome.runtime.getPlatformInfo();
   }
+}
 
-  // Messages to and from a service worker are JSON, so the bytes travel as text.
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 8192) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+async function streamAllCourses(port, message) {
+  const { backendUrl } = await getSettings();
+  const store = SyllabusAI.courses.createStore(chrome.storage.local);
+  const abort = new AbortController();
+  let gone = false;
+  port.onDisconnect.addListener(() => {
+    gone = true;
+    abort.abort();
+  });
+
+  const post = (event) => {
+    if (!gone) port.postMessage(event);
+  };
+  const keyOf = (course) => SyllabusAI.courses.keyFor(course.canvas_host, course.course_id);
+
+  try {
+    await SyllabusAI.chatall.askAll({
+      question: message.question,
+      sessionId: message.sessionId,
+      courses: message.courses,
+      post,
+      wait: waitAwake,
+      stopped: () => gone,
+      open: async (body) =>
+        fetch(`${backendUrl}/chat/courses/stream`, {
+          method: "POST",
+          headers: await buildHeaders(),
+          body: JSON.stringify(body),
+          signal: abort.signal,
+        }),
+      load: (course) => store.get(keyOf(course)),
+      rebuild: async (course, entry) => {
+        const rebuilt = await apiRequest(
+          "/ingest/text",
+          "POST",
+          ingestBody({
+            courseId: course.course_id,
+            courseName: entry.courseName || course.course_name,
+            syllabusText: entry.syllabusText,
+            assignments: entry.assignments,
+            summary: entry.summary,
+          }),
+          course.canvas_host
+        );
+        if (rebuilt.success && rebuilt.data.summary) {
+          await store.save(keyOf(course), { summary: rebuilt.data.summary });
+        }
+        return rebuilt;
+      },
+    });
+  } catch (err) {
+    post({ type: "error", code: "offline", error: OFFLINE_MESSAGE });
   }
-
-  return { success: true, data: { base64: btoa(binary), bytes: bytes.length } };
 }
 
 // The calendar has to be fetched rather than linked. A plain download link
@@ -396,12 +484,34 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "syllabusai-chat") return;
   port.onMessage.addListener((message) => {
     if (message.type === "CHAT_STREAM") {
-      streamChat(port, message);
+      streamChatPatiently(port, message);
+    }
+    if (message.type === "CHAT_ALL_STREAM") {
+      streamAllCourses(port, message);
     }
   });
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === "GRANT_ORIGIN") {
+    // Asked before anything is awaited, while the click that sent this still
+    // counts. A content script cannot ask for itself, and where Chrome does not
+    // carry the click across, the page with its own button does the asking.
+    chrome.permissions.request({ origins: [originPattern(message.origin)] }).then(
+      (granted) => sendResponse({ success: granted }),
+      () => {
+        openAllClasses(`?grant=${encodeURIComponent(message.origin)}`);
+        sendResponse({ success: false, code: "opened_page" });
+      }
+    );
+    return true;
+  }
+
+  if (message.type === "OPEN_ALL_CLASSES") {
+    openAllClasses().then(() => sendResponse({ success: true }));
+    return true;
+  }
+
   if (message.type === "CHAT") {
     withReingest(message, () =>
       apiRequest(

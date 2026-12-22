@@ -39,3 +39,23 @@ test("a refusal or a crash is not a missing route", () => {
     assert.equal(net.lacksFilesRoute(status, OLDER_SERVER), false);
   }
 });
+
+test("a missing all classes route is told apart from a forgotten class", () => {
+  assert.equal(net.lacksAllCoursesRoute(404, { detail: "Not Found" }), true);
+  assert.equal(net.lacksAllCoursesRoute(405, {}), true);
+  assert.equal(net.lacksAllCoursesRoute(404, { detail: { code: "no_course_data" } }), false);
+  assert.equal(net.lacksAllCoursesRoute(422, OLDER_SERVER), true);
+  assert.equal(net.lacksAllCoursesRoute(422, { detail: [{ loc: ["body"] }] }), false);
+});
+
+test("a validation refusal becomes a sentence", () => {
+  const refusal = (type, field) => ({ detail: [{ type, loc: ["body", field], msg: "x" }] });
+  assert.match(net.readError(422, refusal("string_too_long", "question")).error, /question is too long/);
+  assert.match(net.readError(422, refusal("string_too_long", "syllabus_text")).error, /syllabus is too long/);
+  for (const payload of [refusal("missing", "course_id"), {}, { detail: { odd: true } }]) {
+    const { error, code } = net.readError(422, payload);
+    assert.equal(code, "http_422");
+    assert.ok(!error.includes("[object"), error);
+  }
+  assert.equal(net.readError(429, { detail: "Slow down." }).code, "rate_limited");
+});

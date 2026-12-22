@@ -7,20 +7,34 @@ This serves exactly that, using the syllabi already in the repository.
 
     python scripts/mock_canvas.py
     # then open http://localhost:8100/courses/310
+    python scripts/mock_canvas.py --login
+    # the same, signed out until you visit http://localhost:8100/login
+
+Course files are served the way Canvas serves them: the download address
+redirects to another origin (the second port), which sends no CORS headers. A
+page cannot follow that, so only an extension allowed on the file host can.
 
 Add "http://localhost:8100/*" to the manifest's content_scripts matches while
-testing. scripts/package_extension.py refuses to build if that is left in.
+testing. scripts/package_extension.py strips local addresses from the zip.
 """
 
 import html
 import json
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 REPO_ROOT = Path(__file__).parent.parent
 SYLLABI_DIR = REPO_ROOT / "data" / "eval" / "syllabi"
 PORT = 8100
+FILE_PORT = 8101
+SESSION_COOKIE = "mock_canvas_session=signed-in"
+
+# Small on purpose, so anything listing courses has to follow the Link header.
+COURSES_PAGE_SIZE = 3
 
 # Canvas prefixes its JSON with an infinite loop so a stolen response cannot be
 # read by overriding the array constructor. The extension strips it, so the mock
@@ -191,19 +205,121 @@ COURSES = {
     "201": ("BIO 201: Human Anatomy and Physiology I", "bio201_anatomy.txt"),
     "360": ("CSE 360: Introduction to Software Engineering", "cse360_software_engineering.txt"),
     WEIRD_WEIGHT_COURSE: ("CSE 330: Operating Systems", "cse310_data_structures.txt"),
+    "250": ("HIS 250: A Course From Two Years Ago", "eng101_composition.txt"),
 }
+
+PDF_COURSE_TITLE = "CSE 445: A Course Whose Syllabus Is A File"
+
+
+def _due(days: int) -> str:
+    """11:59 PM Arizona time, this many days from today."""
+    day = datetime.now(timezone.utc) - timedelta(hours=7) + timedelta(days=days)
+    due = day.replace(hour=23, minute=59, second=0, microsecond=0) + timedelta(hours=7)
+    return due.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def timeline_assignments(course: str) -> list[dict]:
+    """Assignments around today with the student's submissions, so every group
+    and status on the all classes page has something in it."""
+    rows = [
+        ("Homework 1", -3, {"missing": True, "workflow_state": "unsubmitted"}),
+        ("Homework 2", -2, {"submitted_at": _due(-2), "late": True}),
+        ("Reading Response", 0, {"workflow_state": "unsubmitted"}),
+        ("Lab 4", 8, {"workflow_state": "unsubmitted"}),
+        ("Term Paper", 30, {"workflow_state": "unsubmitted"}),
+    ]
+    live = [
+        {
+            "id": int(course) * 100 + n,
+            "name": name,
+            "due_at": _due(days),
+            "points_possible": 10,
+            "submission_types": ["online_upload"],
+            "submission": submission,
+        }
+        for n, (name, days, submission) in enumerate(rows)
+    ]
+    return ASSIGNMENTS + live
+
+
+# Canvas keeps finished courses "active" for years. Only its term dates say so.
+OLD_COURSE = "250"
+
+
+def _term(course: str) -> dict:
+    now = datetime.now(timezone.utc)
+    offset = timedelta(days=730) if course == OLD_COURSE else timedelta()
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    return {
+        "name": "An old term" if course == OLD_COURSE else "This term",
+        "start_at": (now - offset - timedelta(days=80)).strftime(stamp),
+        "end_at": (now - offset + timedelta(days=60)).strftime(stamp),
+    }
+
+
+def breadcrumbs(course: str, code: str) -> str:
+    """The shape real Canvas has: the dashboard first, never the course name."""
+    crumbs = [
+        ("/", "My Dashboard"),
+        (f"/courses/{course}", code),
+        (f"/courses/{course}/assignments/syllabus", "Syllabus"),
+    ]
+    return '<nav id="breadcrumbs"><ul>' + "".join(
+        f'<li><a href="{href}"><span class="ellipsible">{html.escape(label)}</span></a></li>'
+        for href, label in crumbs
+    ) + "</ul></nav>"
+
+
+def active_courses() -> list[dict]:
+    titles = {cid: title for cid, (title, _) in COURSES.items()}
+    titles[PDF_COURSE] = PDF_COURSE_TITLE
+    listed = []
+    for cid, title in sorted(titles.items()):
+        scores = WEIRD_WEIGHT_ENROLLMENT if cid == WEIRD_WEIGHT_COURSE else ENROLLMENT
+        grades = scores[0]["grades"]
+        listed.append(
+            {
+                "id": int(cid),
+                "name": title,
+                "course_code": title.split(":")[0],
+                "term": _term(cid),
+                "enrollments": [
+                    {
+                        "type": "student",
+                        "computed_current_score": grades["current_score"],
+                        "computed_current_grade": grades["current_grade"],
+                    }
+                ],
+            }
+        )
+    return listed
+
+
+def course_file(file_id: str) -> bytes:
+    # 4243 is named "Detailed rubric", which nothing could guess is part of the
+    # syllabus. Only the deeper search should reach it.
+    if file_id == "4243":
+        return build_pdf(
+            "Detailed rubric\n"
+            "Late work: one free 24 hour extension per semester.\n"
+            "Regrade requests must be made within one week."
+        )
+    text = (SYLLABI_DIR / "cse360_software_engineering.txt").read_text(encoding="utf-8")
+    return build_pdf(text)
+
 
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>{title}</title>
+<title>Syllabus for {title}</title>
 <style>
   body {{ font-family: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
          margin: 0; color: #2d3b45; background: #fff; }}
   .topbar {{ background: #394B58; color: #fff; padding: 10px 20px; font-size: 14px; }}
   .wrap {{ max-width: 1100px; margin: 0 auto; padding: 18px 24px 80px; }}
   #breadcrumbs {{ font-size: 13px; color: #6b7780; margin-bottom: 18px; }}
+  #breadcrumbs ul {{ display: flex; gap: 10px; list-style: none; padding: 0; }}
   #breadcrumbs .ellipsible {{ color: #0374b5; }}
   h1 {{ font-size: 23px; font-weight: 400; border-bottom: 1px solid #c7cdd1;
        padding-bottom: 10px; }}
@@ -215,13 +331,10 @@ PAGE = """<!DOCTYPE html>
 <body>
 <div class="topbar">Canvas</div>
 <div class="wrap">
-  <div id="breadcrumbs">
-    <span class="ellipsible">Courses</span> &gt;
-    <span class="ellipsible">{title}</span>
-  </div>
+  {crumbs}
   <div class="note">
     Mock Canvas page for local testing. Not real Canvas, but shaped the way the
-    extension expects: a numeric course URL, a breadcrumb, and a syllabus page.
+    extension expects: a numeric course URL, a breadcrumbs, and a syllabus page.
   </div>
   <h1>Course Syllabus</h1>
   <div id="course_syllabus" class="syllabus_content"><pre>{body}</pre></div>
@@ -232,13 +345,10 @@ PAGE = """<!DOCTYPE html>
 
 PDF_PAGE = """<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8" /><title>{title}</title></head>
+<head><meta charset="utf-8" /><title>Syllabus for {title}</title></head>
 <body>
 <div id="application">
-  <div id="breadcrumbs">
-    <span class="ellipsible">Courses</span> &gt;
-    <span class="ellipsible">{title}</span>
-  </div>
+  {crumbs}
   <h1>Course Syllabus</h1>
   <div id="course_syllabus" class="syllabus_content">
     <h2>Welcome to the course</h2>
@@ -322,23 +432,63 @@ class Handler(BaseHTTPRequestHandler):
                 return parts[index + 1]
         return None
 
+    def _signed_in(self) -> bool:
+        if not self.server.require_login:
+            return True
+        return SESSION_COOKIE in (self.headers.get("Cookie") or "")
+
+    def _redirect(self, location: str, cookie: str | None = None) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):  # noqa: N802 (name fixed by the stdlib)
-        path = self.path.split("?")[0].rstrip("/")
+        url = urlsplit(self.path)
+        path = url.path.rstrip("/")
         parts = [p for p in path.split("/") if p]
+
+        # SameSite=Lax, as Canvas sets its session cookie.
+        if parts == ["login"]:
+            return self._redirect("/", f"{SESSION_COOKIE}; Path=/; SameSite=Lax; HttpOnly")
+        if parts == ["logout"]:
+            return self._redirect("/", "mock_canvas_session=; Path=/; Max-Age=0; SameSite=Lax")
+
+        if not self._signed_in():
+            # The API says so in JSON. A page sends you to a sign in on another
+            # host, as a school's single sign on does.
+            if parts[:2] == ["api", "v1"]:
+                return self._json({"status": "unauthenticated"}, status=401)
+            return self._redirect(f"{self.server.file_origin}/sso")
 
         if not parts:
             return self._send(self._index())
 
         # The API, with the loop prefix Canvas really sends.
         if parts[:2] == ["api", "v1"]:
+            query = parse_qs(url.query)
+            course = self._course_id(parts)
+            if parts == ["api", "v1", "courses"]:
+                return self._course_list(query)
+            if len(parts) == 4 and parts[2] == "courses":
+                found = [c for c in active_courses() if str(c["id"]) == parts[3]]
+                return self._json(found[0] if found else {}, status=200 if found else 404)
+            if len(parts) == 5 and parts[2] == "files" and parts[4] == "public_url":
+                return self._json(
+                    {"public_url": f"{self.server.file_origin}/files/{parts[3]}?sig=mock"}
+                )
             if parts[-1] == "assignments":
+                if "submission" in query.get("include[]", []):
+                    return self._json(timeline_assignments(course))
                 return self._json(ASSIGNMENTS)
             if parts[-1] == "assignment_groups":
-                if self._course_id(parts) == WEIRD_WEIGHT_COURSE:
+                if course == WEIRD_WEIGHT_COURSE:
                     return self._json(WEIRD_WEIGHT_GROUPS)
                 return self._json(ASSIGNMENT_GROUPS)
             if parts[-1] == "enrollments":
-                if self._course_id(parts) == WEIRD_WEIGHT_COURSE:
+                if course == WEIRD_WEIGHT_COURSE:
                     return self._json(WEIRD_WEIGHT_ENROLLMENT)
                 return self._json(ENROLLMENT)
             return self._json([])
@@ -351,9 +501,9 @@ class Handler(BaseHTTPRequestHandler):
         if course == PDF_COURSE:
             if "files" in parts:
                 # Canvas answers a bare file URL with a preview page and only
-                # sends the bytes from the download endpoint. Getting this wrong
-                # is what made real PDF syllabi unreadable, so the mock is now
-                # unhelpful in the same way Canvas is.
+                # sends the bytes from the download endpoint, which redirects to
+                # its file service on another origin. Both are what made real
+                # PDF syllabi unreadable.
                 file_id = parts[parts.index("files") + 1]
                 if "download" not in parts:
                     return self._send(
@@ -361,27 +511,12 @@ class Handler(BaseHTTPRequestHandler):
                         f"<iframe src='/courses/999/files/{file_id}/download'></iframe>"
                         "</body></html>"
                     )
-
-                # 4243 is named "Detailed rubric", which nothing could guess is
-                # part of the syllabus. Only the deeper search should reach it.
-                if file_id == "4243":
-                    return self._send_bytes(
-                        build_pdf(
-                            "Detailed rubric\n"
-                            "Late work: one free 24 hour extension per semester.\n"
-                            "Regrade requests must be made within one week."
-                        ),
-                        "application/pdf",
-                    )
-
-                text = (SYLLABI_DIR / "cse360_software_engineering.txt").read_text(
-                    encoding="utf-8"
-                )
-                return self._send_bytes(build_pdf(text), "application/pdf")
+                return self._redirect(f"{self.server.file_origin}/files/{file_id}?sig=mock")
             return self._send(
                 PDF_PAGE.format(
-                    title="CSE 445: A Course Whose Syllabus Is A File",
+                    title=PDF_COURSE_TITLE,
                     course=PDF_COURSE,
+                    crumbs=breadcrumbs(PDF_COURSE, PDF_COURSE_TITLE.split(":")[0]),
                 )
             )
 
@@ -394,7 +529,26 @@ class Handler(BaseHTTPRequestHandler):
         # Both the course page and the syllabus page serve the same content, which
         # is enough: the content script fetches the syllabus page and reads the
         # syllabus element out of it.
-        return self._send(PAGE.format(title=html.escape(title), body=html.escape(text)))
+        return self._send(
+            PAGE.format(
+                title=html.escape(title),
+                body=html.escape(text),
+                crumbs=breadcrumbs(course, title.split(":")[0]),
+            )
+        )
+
+    def _course_list(self, query) -> None:
+        page = int(query.get("page", ["1"])[0])
+        courses = active_courses()
+        start = (page - 1) * COURSES_PAGE_SIZE
+        link = None
+        if start + COURSES_PAGE_SIZE < len(courses):
+            host = self.headers.get("Host")
+            link = (
+                f"<http://{host}/api/v1/courses?enrollment_state=active"
+                f'&include[]=total_scores&page={page + 1}>; rel="next"'
+            )
+        return self._json(courses[start : start + COURSES_PAGE_SIZE], link=link)
 
     def _index(self) -> str:
         links = "".join(
@@ -413,23 +567,35 @@ class Handler(BaseHTTPRequestHandler):
             f"<ul>{links}</ul></body></html>"
         )
 
-    def _json(self, payload) -> None:
+    def _json(self, payload, status: int = 200, link: str | None = None) -> None:
         """Canvas prefixes JSON with a loop that never ends, so the mock does too."""
         body = JSON_PREFIX + json.dumps(payload)
-        self._send(body, content_type="application/json; charset=utf-8")
+        self._send(
+            body,
+            status=status,
+            content_type="application/json; charset=utf-8",
+            headers={"Link": link} if link else None,
+        )
 
     def _send(
         self,
         body: str,
         status: int = 200,
         content_type: str = "text/html; charset=utf-8",
+        headers: dict | None = None,
     ) -> None:
-        self._send_bytes(body.encode("utf-8"), content_type, status)
+        self._send_bytes(body.encode("utf-8"), content_type, status, headers)
 
     def _send_bytes(
-        self, payload: bytes, content_type: str, status: int = 200
+        self,
+        payload: bytes,
+        content_type: str,
+        status: int = 200,
+        headers: dict | None = None,
     ) -> None:
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -439,19 +605,62 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"  mock canvas: {fmt % args}\n")
 
 
+class FileHandler(Handler):
+    """The other origin: Canvas's file service and the school's sign in page.
+
+    No CORS headers, on purpose. That is what stops a page from following the
+    redirect here.
+    """
+
+    def do_GET(self):  # noqa: N802 (name fixed by the stdlib)
+        parts = [p for p in urlsplit(self.path).path.split("/") if p]
+        if len(parts) == 2 and parts[0] == "files":
+            return self._send_bytes(course_file(parts[1]), "application/pdf")
+        return self._send("<h1>Sign in to your school</h1>")
+
+
+def start(port: int = 0, file_port: int = 0, require_login: bool = False):
+    """Serve both origins on background threads. Port 0 picks a free one.
+
+    Returns (canvas origin, file origin, stop). The two use different host names
+    so that a browser treats them as different sites with separate permission.
+    """
+    files = ThreadingHTTPServer(("127.0.0.1", file_port), FileHandler)
+    canvas = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    canvas.require_login = require_login
+    canvas.file_origin = f"http://127.0.0.1:{files.server_port}"
+    files.require_login = False
+    files.file_origin = canvas.file_origin
+
+    for server in (canvas, files):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def stop() -> None:
+        for server in (canvas, files):
+            server.shutdown()
+            server.server_close()
+
+    return f"http://localhost:{canvas.server_port}", canvas.file_origin, stop
+
+
 def main() -> int:
     if not SYLLABI_DIR.exists():
         print(f"No syllabi at {SYLLABI_DIR}")
         return 1
 
-    print(f"Mock Canvas on http://localhost:{PORT}")
+    require_login = "--login" in sys.argv[1:]
+    origin, file_origin, stop = start(PORT, FILE_PORT, require_login)
+
+    print(f"Mock Canvas on {origin}, files on {file_origin}")
     for cid, (title, _) in sorted(COURSES.items()):
-        print(f"  http://localhost:{PORT}/courses/{cid}   {title}")
-    print("\nAdd http://localhost:8100/* to the manifest matches while testing.")
+        print(f"  {origin}/courses/{cid}   {title}")
+    if require_login:
+        print(f"Signed out until you open {origin}/login")
 
     try:
-        HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        threading.Event().wait()
     except KeyboardInterrupt:
+        stop()
         print("\nstopped")
     return 0
 

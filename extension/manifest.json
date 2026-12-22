@@ -30,6 +30,9 @@
       ],
       "js": [
         "lib/grades.js",
+        "lib/canvas.js",
+        "lib/courses.js",
+        "lib/markdown.js",
         "content.js"
       ],
       "css": [

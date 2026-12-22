@@ -194,3 +194,23 @@ test("the total reported is the one Canvas prints, not the one we divide by", ()
   assert.equal(result.rawTotal, 100);
   assert.equal(result.scaled, true);
 });
+
+test("calculator rows come from weights, then points, then the syllabus", () => {
+  const group = (weight) => ({
+    name: "HW",
+    group_weight: weight,
+    assignments: [{ id: 1, points_possible: 10, submission: { score: 8 } }],
+  });
+  assert.equal(grades.gradeRows([group(40)]).source, "canvas");
+  assert.equal(grades.gradeRows([group(40)]).weightsScaled, 40);
+  assert.equal(grades.gradeRows([group(0)]).source, "canvas-points");
+  assert.equal(grades.gradeRows([], [{ name: "Final", weight_percent: 100 }]).source, "syllabus");
+  assert.equal(grades.gradeRows(undefined, []).source, "none");
+});
+
+test("what if keeps the Canvas number until a score is changed", () => {
+  const rows = [{ weight: 50, earned: 80, fromCanvas: true }, { weight: 50, earned: null }];
+  assert.equal(grades.whatIf(rows, 90, { score: 85.5 }).standing, 85.5);
+  const edited = [rows[0], { weight: 50, earned: 100, fromCanvas: false }];
+  assert.equal(grades.whatIf(edited, 90, { score: 85.5 }).standing, 90);
+});

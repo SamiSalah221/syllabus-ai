@@ -43,6 +43,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  document.getElementById("all-classes").addEventListener("click", () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
+  });
+
   // A course read before a fix went in keeps whatever it got at the time, and
   // nothing about it looks wrong from the outside. This is the way out for all
   // of them at once, rather than visiting each course and refreshing it.
@@ -54,7 +58,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const describe = () =>
       chrome.storage.local.get(null, (all) => {
-        const courses = Object.keys(all).filter((k) => k.startsWith("course_"));
+        // Classes added by hand are not counted or cleared: there is nowhere to
+        // read them from again.
+        const courses = SyllabusAI.courses.forgettableKeys(all);
         count.textContent =
           courses.length === 0
             ? "None saved yet."
@@ -66,7 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     button.addEventListener("click", () => {
       chrome.storage.local.get(null, (all) => {
-        const courses = Object.keys(all).filter((k) => k.startsWith("course_"));
+        const courses = SyllabusAI.courses.forgettableKeys(all);
         chrome.storage.local.remove(courses, () => {
           button.textContent = "Cleared";
           setTimeout(() => (button.textContent = "Read them all again next time"), 1800);
@@ -151,7 +157,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const id = `site-${origin}`;
     try {
       const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
-      if (existing.length > 0) return;
+      if (existing.length > 0) {
+        await chrome.scripting.updateContentScripts([{ id, js: SyllabusAI.courses.CONTENT_SCRIPTS }]);
+        return;
+      }
     } catch (err) {
       // Nothing registered under that id yet, which is the normal case.
     }
@@ -160,7 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
       {
         id,
         matches: [`${origin}/courses/*`],
-        js: ["content.js"],
+        js: SyllabusAI.courses.CONTENT_SCRIPTS,
         css: ["content.css"],
         runAt: "document_idle",
         persistAcrossSessions: true,

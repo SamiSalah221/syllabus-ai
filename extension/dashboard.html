@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>All my classes: SyllabusAI</title>
+</head>
+<body>
+  <!-- A plain harness that proves the logic. The look is built separately. -->
+  <h1>All my classes</h1>
+  <div id="grant" hidden></div>
+  <div id="problems" role="status"></div>
+
+  <h2>Classes</h2>
+  <label><input id="older" type="checkbox" /> Include classes from older terms</label>
+  <button id="read-all" type="button">Read every class</button>
+  <button id="cancel" type="button" hidden>Cancel</button>
+  <ul id="progress"></ul>
+  <p id="facts-status" role="status"></p>
+  <div id="classes">Loading...</div>
+  <form id="add">
+    <label>Add a class by hand <input id="add-name" required /></label>
+    <button type="submit">Add</button>
+  </form>
+
+  <h2>Dates</h2>
+  <div id="timeline"></div>
+
+  <h2>Ask across your classes</h2>
+  <form id="ask">
+    <input id="question" maxlength="2000" required />
+    <button type="submit">Ask</button>
+  </form>
+  <p id="ask-status" role="status"></p>
+  <p id="skipped"></p>
+  <div id="answer"></div>
+  <ul id="sources"></ul>
+
+  <script src="lib/net.js"></script>
+  <script src="lib/grades.js"></script>
+  <script src="lib/canvas.js"></script>
+  <script src="lib/courses.js"></script>
+  <script src="lib/markdown.js"></script>
+  <script src="lib/timeline.js"></script>
+  <script src="lib/readall.js"></script>
+  <script src="lib/page.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

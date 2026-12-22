@@ -127,7 +127,80 @@
     return `You need ${required.toFixed(1)} percent on average across what is left.`;
   }
 
+  const round1 = (value) => Math.round(value * 10) / 10;
+
+  // The rows a calculator shows, from the best source there is: Canvas weights,
+  // then Canvas points, then the grading table read out of the syllabus. Takes
+  // the assignment groups exactly as Canvas returns them.
+  function gradeRows(groups, syllabusGrading) {
+    const summaries = (groups || []).map(summariseGroup);
+    const fromCanvas = (g) => ({
+      earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
+      fromCanvas: g.earnedPercent !== null,
+      graded: g.graded,
+      total: g.total,
+    });
+
+    const normalised = normaliseRows(summaries);
+    if (normalised.rows.length > 0) {
+      return {
+        source: "canvas",
+        weightsScaled: normalised.scaled ? normalised.listedTotal : null,
+        rows: normalised.rows.map((g) => ({
+          name: g.name,
+          weight: g.weight,
+          rawWeight: g.rawWeight,
+          dropped: g.dropped,
+          ...fromCanvas(g),
+        })),
+      };
+    }
+
+    // Points based course: no category weights to work with, so treat every
+    // group as its share of the total points available.
+    const totalPossible = summaries.reduce((sum, g) => sum + g.points.possible, 0);
+    if (totalPossible > 0) {
+      return {
+        source: "canvas-points",
+        weightsScaled: null,
+        rows: summaries
+          .filter((g) => g.points.possible > 0)
+          .map((g) => ({
+            name: g.name,
+            weight: round1((g.points.possible / totalPossible) * 100),
+            ...fromCanvas(g),
+          })),
+      };
+    }
+
+    const grading = syllabusGrading || [];
+    return {
+      source: grading.length > 0 ? "syllabus" : "none",
+      weightsScaled: null,
+      rows: grading.map((c) => ({ name: c.name, weight: c.weight_percent, earned: null, fromCanvas: false })),
+    };
+  }
+
+  // What the calculator says about a set of rows, whose earned scores may have
+  // been changed by hand. Canvas applies rules this cannot see (excused work,
+  // extra credit), so while nothing is edited its number is the standing.
+  function whatIf(rows, target, official) {
+    const forMaths = rows.map((r) => ({ ...r, earnedPercent: r.earned }));
+    const edited = rows.some((r) => r.earned !== null && !r.fromCanvas);
+    const computed = currentGrade(forMaths);
+    return {
+      edited,
+      standing: official && !edited ? official.score : computed,
+      lockedIn: pointsLockedIn(forMaths),
+      remaining: remainingWeight(forMaths),
+      needed: neededScore(forMaths, target),
+      verdict: verdictFor(forMaths, target),
+    };
+  }
+
   const api = {
+    gradeRows,
+    whatIf,
     applyDropRules,
     summariseGroup,
     normaliseRows,
