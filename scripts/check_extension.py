@@ -1,14 +1,17 @@
 """Load the extension in a real Chromium and prove the things unit tests cannot.
 
-    python scripts/check_extension.py [--shots some/folder]
+    python scripts/check_extension.py [--shots some/folder] [--only panel page states]
+
+Three parts, each in its own browser, so one can be run again by itself. All of
+them run unless --only says otherwise.
 
 Needs Playwright for Python and its Chromium. Canvas is scripts/mock_canvas.py
 and the SyllabusAI server is a stub in this file, so nothing leaves the machine
 and no daily allowance is spent.
 
 The extension is copied to a temporary folder and only the copy's manifest is
-changed, to add the mock's addresses. It runs twice: first without permission for
-the host course files redirect to, then with it, because a permission prompt
+changed, to add the mock's addresses. The first part runs without permission
+for the host course files redirect to, the second with it, because a permission prompt
 cannot be clicked in a headless browser.
 """
 
@@ -20,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -37,6 +41,11 @@ MARKDOWN = (
 )
 CLASSES = 7  # current classes; the mock has one more from two years ago
 STARTED = time.monotonic()
+WIDTHS = (400, 1024, 1440, 1920)
+LONG_TITLE = "Reflection on the interdisciplinary" + "antidisestablishmentarianism" * 3
+CONSOLE_ERRORS: list[str] = []
+# The browser is slow when the machine is short of memory, not wrong.
+expect.set_options(timeout=15000)
 
 
 class Stub:
@@ -48,6 +57,10 @@ class Stub:
         self.files = []
         self.chat_busy = 0  # how many questions to refuse as busy
         self.facts_busy = False  # index classes, but do not read their facts
+        self.chat_quota = False  # refuse questions, the allowance is used up
+        self.ingest_quota = False  # refuse to read, the allowance is used up
+        self.ingest_delay = 0.5  # long enough to ask a question while it reads
+        self.answer = QUIZ
 
     def paths(self, path):
         return [body for p, _, body in self.requests if p == path]
@@ -85,8 +98,11 @@ def stub_server(stub: Stub):
             raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             headers = {k.lower(): v for k, v in self.headers.items()}
             busy_facts = {"extraction": "deferred_busy", "retry_after": 2, "summary": None}
+            tomorrow = (date.today() + timedelta(days=1)).isoformat()
             summary = {
-                "key_dates": [{"title": "Spring break", "date": "2031-03-09"}],
+                "key_dates": [
+                    {"title": "Spring break", "date": "2031-03-09"},
+                ],
                 "grading": [{"name": "Midterm", "weight_percent": 25}],
             }
 
@@ -104,11 +120,18 @@ def stub_server(stub: Stub):
             body = json.loads(raw)
             stub.requests.append((self.path, headers, body))
 
+            # One title nobody could wrap politely, in one class only.
+            if body.get("course_id") == 310:
+                summary["key_dates"].append({"title": LONG_TITLE, "date": tomorrow})
+
             if self.path == "/ingest/text":
                 stub.known.add((body["course_id"], headers.get("x-canvas-host")))
                 if body.get("summary"):
                     return self._send(200, {"extraction": "reused", "summary": body["summary"]})
-                time.sleep(0.5)  # long enough to ask a question while it reads
+                time.sleep(stub.ingest_delay)
+                if stub.ingest_quota:
+                    detail = {"code": "install_quota", "detail": "No more reading today."}
+                    return self._send(429, {"detail": detail})
                 if stub.facts_busy:
                     return self._send(200, busy_facts)
                 return self._send(200, {"extraction": "extracted", "summary": summary})
@@ -124,6 +147,9 @@ def stub_server(stub: Stub):
                 return self._send(200, stream.encode(), "text/event-stream")
 
             if self.path == "/chat/courses/stream":
+                if stub.chat_quota:
+                    detail = {"code": "install_quota", "detail": "That is all for today."}
+                    return self._send(429, {"detail": detail})
                 missing = [
                     {"course_id": c["course_id"], "canvas_host": c["canvas_host"]}
                     for c in body["courses"]
@@ -146,7 +172,7 @@ def stub_server(stub: Stub):
                             }
                         ],
                     },
-                    {"type": "token", "content": QUIZ},
+                    {"type": "token", "content": stub.answer},
                 ]
                 stream = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
                 return self._send(200, stream.encode(), "text/event-stream")
@@ -201,9 +227,23 @@ def launch(playwright, extension: Path, profile: Path, backend: str, canvas: str
     return context, admin, extension_id
 
 
+def watch_console(page) -> None:
+    """Errors the page itself raises. A refused request is logged by Chrome as
+    well, and several here are meant to be refused."""
+
+    def heard(message):
+        refused = ("Failed to load resource", "/sso' (redirected from")
+        if message.type == "error" and not any(text in message.text for text in refused):
+            CONSOLE_ERRORS.append(message.text)
+
+    page.on("console", heard)
+    page.on("pageerror", lambda error: CONSOLE_ERRORS.append(str(error)))
+
+
 def open_dashboard(context, extension_id: str):
     page = context.new_page()
-    page.on("pageerror", lambda error: print(f"  PAGE ERROR {error}"))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    watch_console(page)
     page.goto(f"chrome-extension://{extension_id}/dashboard.html")
     page.wait_for_selector("body[data-loaded]")
     return page
@@ -222,6 +262,36 @@ def shot(page, shots, name: str) -> None:
     if shots:
         page.bring_to_front()
         page.screenshot(path=str(shots / f"{name}.png"), full_page=True)
+
+
+def view(page, shots, name: str) -> None:
+    """Only what is in the window, for a sheet that is open over the page."""
+    if shots:
+        page.bring_to_front()
+        page.screenshot(path=str(shots / f"{name}.png"))
+
+
+def overflow(page) -> list[int]:
+    """The widths at which the page, or an open sheet, scrolls sideways."""
+    wide = []
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        extra = page.evaluate(
+            """() => [document.documentElement, ...document.querySelectorAll("dialog[open]")]
+                 .some((box) => box.scrollWidth > box.clientWidth + 1)"""
+        )
+        if extra:
+            wide.append(width)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    return wide
+
+
+def focus_stays_in(page, dialog: str) -> bool:
+    for key in ["Tab"] * 14 + ["Shift+Tab"] * 14:
+        page.keyboard.press(key)
+        if not page.evaluate("(id) => !!document.activeElement.closest(id)", dialog):
+            return False
+    return True
 
 
 def without_permission(context, admin, extension_id, stub, canvas, shots) -> None:
@@ -245,7 +315,7 @@ def without_permission(context, admin, extension_id, stub, canvas, shots) -> Non
     dashboard.bring_to_front()
     dashboard.reload()
     dashboard.wait_for_selector("body[data-loaded]")
-    expect(dashboard.locator("#classes section")).to_have_count(CLASSES)
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES)
     check(True, f"the extension page sends that cookie and lists all {CLASSES} classes (paged)")
 
     panel = open_panel(context, canvas, "310")
@@ -272,6 +342,14 @@ def without_permission(context, admin, extension_id, stub, canvas, shots) -> Non
         and answer.locator("img, a").count() == 0
         and "**" not in answer.inner_text(),
         "the answer renders as markdown and hostile markup stays text",
+    )
+    check(
+        panel.evaluate(
+            """() => { const box = document.getElementById("syllabusai-messages");
+                 return box.firstElementChild.getBoundingClientRect().top
+                   >= box.getBoundingClientRect().top; }"""
+        ),
+        "no status strip cuts off the top of the conversation",
     )
     shot(panel, shots, "panel-answer")
 
@@ -315,8 +393,9 @@ def without_permission(context, admin, extension_id, stub, canvas, shots) -> Non
         "it reports an outcome per class, one needing permission",
     )
     expect(
-        dashboard.locator('section[data-key="course_localhost_999"] button', has_text="Allow files")
+        dashboard.locator('tr[data-key="course_localhost_999"] button', has_text="Allow files")
     ).to_be_visible()
+    shot(dashboard, shots, "page-needs-permission")
 
     popup = context.new_page()
     popup.goto(f"chrome-extension://{extension_id}/popup.html")
@@ -361,12 +440,12 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
 
     stub.facts_busy = True
     dashboard = open_dashboard(context, extension_id)
-    expect(dashboard.locator("#classes section")).to_have_count(CLASSES)
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES)
     dashboard.bring_to_front()
     dashboard.check("#older")
-    expect(dashboard.locator("#classes section")).to_have_count(CLASSES + 1)
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES + 1)
     dashboard.uncheck("#older")
-    expect(dashboard.locator("#classes section")).to_have_count(CLASSES)
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES)
     check(True, "a class from an older term is left out until asked for")
     dashboard.click("#read-all")
     expect(dashboard.locator('#progress [data-outcome="read_facts_pending"]')).to_have_count(
@@ -376,6 +455,8 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
     pending = """async () => Object.values(await chrome.storage.local.get(null))
                    .filter((c) => c.extraction === "deferred_busy").length"""
     check(admin.evaluate(pending) == CLASSES - 2, "which classes still need facts is saved")
+    expect(dashboard.locator("#classes")).to_contain_text("Dates and grading are on their way")
+    shot(dashboard, shots, "page-facts-pending")
     dashboard.close()
 
     stub.facts_busy = False
@@ -394,40 +475,17 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
         )
     timeline = dashboard.locator("#timeline").inner_text()
     check(
-        "canvas, missing" in timeline and "syllabus, info" in timeline,
+        all(word in timeline for word in ("Missing", "Canvas", "Syllabus")),
         "the timeline mixes Canvas and syllabus dates",
     )
     check(
         dashboard.locator(".official").count() == CLASSES
-        and "Canvas says 79.6 percent (C+)" in dashboard.locator("#classes").inner_text(),
+        and "79.6%" in dashboard.locator("#classes").inner_text(),
         "every class shows its Canvas grade",
     )
-    first = dashboard.locator('section[data-key="course_localhost_310"]')
-    first.locator('input[placeholder="not graded"]').first.fill("10")
-    expect(first.locator(".what-if")).to_contain_text("Where you stand")
-    check("85.5" not in first.locator(".what-if").inner_text(), "the what if calculator recomputes")
-
-    dashboard.fill("#add-name", "Night class")
-    dashboard.click("#add button")
-    manual = dashboard.locator('section[data-key="course_added.syllabusai_1"]')
-    manual.locator(".manual-file").set_input_files(
-        files=[
-            {
-                "name": "night.pdf",
-                "mimeType": "application/pdf",
-                "buffer": mock_canvas.build_pdf("Night class syllabus"),
-            }
-        ]
-    )
-    expect(manual.locator("h3")).to_contain_text("(read)")
-    check((1, 1) in stub.files, "a PDF dropped on a hand added class is read")
-    manual.locator(".manual-text").fill("The final exam is on 2031-05-05.")
-    manual.get_by_text("Read pasted text").click()
-    expect(manual.locator(".manual-text")).to_have_value("")
-    check(
-        stub.paths("/ingest/text")[-1]["syllabus_text"].startswith("The final exam"),
-        "pasted text is read",
-    )
+    what_if(dashboard, shots)
+    weeks(dashboard)
+    by_hand(dashboard, stub, shots)
 
     # The server forgets everything, as it does when it scales to zero.
     stub.known.clear()
@@ -436,23 +494,58 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
     dashboard.fill("#question", "What is the midterm worth?")
     dashboard.click("#ask button")
     expect(dashboard.locator("#answer")).to_have_text(QUIZ)
+    expect(dashboard.locator("#sources tr")).to_have_count(1)
     sent = stub.requests[before:]
     asks = [(h, b) for p, h, b in sent if p == "/chat/courses/stream"]
     rebuilt = [b for p, _, b in sent if p == "/ingest/text"]
     once = len(asks) == 2 and len(rebuilt) == CLASSES + 1
     check(once, "missing classes are sent again, then asked once")
+    check(focus_stays_in(dashboard, "#answer-sheet"), "focus stays inside the answer sheet")
+    dashboard.keyboard.press("Escape")
+    expect(dashboard.locator("#answer-sheet")).to_be_hidden()
+    expect(dashboard.locator("#question")).to_be_focused()
+    check(True, "Escape closes the answer and returns to the question box")
+
     stub.chat_busy = 3
     dashboard.fill("#question", "Still busy?")
     dashboard.click("#ask button")
     expect(dashboard.locator("#ask-status")).to_contain_text("back in the box", timeout=10000)
     expect(dashboard.locator("#question")).to_have_value("Still busy?")
     check(True, "a busy question on the page is retried, then kept")
+    expect(dashboard.locator("#answer-state")).to_contain_text("still busy")
+    view(dashboard, shots, "page-answer-busy")
+    dashboard.keyboard.press("Escape")
+
+    stub.chat_quota = True
+    dashboard.fill("#question", "One more?")
+    dashboard.click("#ask button")
+    expect(dashboard.locator("#answer-state")).to_contain_text("used your questions")
+    expect(dashboard.locator("#question")).to_have_value("One more?")
+    check(True, "a used up allowance is explained and the question kept")
+    view(dashboard, shots, "page-answer-quota")
+    dashboard.keyboard.press("Escape")
+    stub.chat_quota = False
+
+    stub.answer = MARKDOWN
+    dashboard.fill("#question", "Which classes allow a calculator on exams?")
+    dashboard.click("#ask button")
+    expect(dashboard.locator("#answer strong").first).to_have_text("Calculator policy")
+    expect(dashboard.locator("#ask-send")).to_be_enabled()
+    check(
+        dashboard.locator("#answer img, #answer a").count() == 0,
+        "hostile markup in an answer stays text on the page",
+    )
+    view(dashboard, shots, "page-answer")
+    check(not overflow(dashboard), "the open answer does not scroll sideways at any width")
+    dashboard.keyboard.press("Escape")
     check(all(b["summary"] for b in rebuilt), "rebuilding hands back the saved summary")
     check(
         asks[0][0].get("x-install-id") and "added.syllabusai" in json.dumps(asks[0][1]),
         "the question carries the install id and the hand added class",
     )
-    shot(dashboard, shots, "dashboard")
+    wide = overflow(dashboard)
+    check(not wide, f"no sideways scrolling at 400, 1024, 1440 or 1920 {wide or ''}")
+    pictures(dashboard, shots)
 
     stored = json.dumps(admin.evaluate("() => chrome.storage.local.get(null)"))
     server = json.dumps([body for _, _, body in stub.requests])
@@ -467,10 +560,217 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
     check(not leaked, f"no grade data is stored or sent {leaked or ''}")
 
 
+def what_if(dashboard, shots) -> None:
+    opener = dashboard.locator('tr[data-key="course_localhost_310"] [data-action="whatif"]')
+    opener.click()
+    sheet = dashboard.locator("#whatif-sheet")
+    expect(sheet.locator(".what-if")).to_contain_text("Where you stand: 85.5%")
+    view(dashboard, shots, "page-whatif")
+    box = sheet.get_by_label(re.compile("^Final Exam"))
+    box.fill("10")
+    text = sheet.locator(".what-if").inner_text()
+    check("85.5" not in text and "Where you stand" in text, "the what if calculator recomputes")
+    check(focus_stays_in(dashboard, "#whatif-sheet"), "focus stays inside the what if sheet")
+    check(not overflow(dashboard), "the open calculator does not scroll sideways at any width")
+    dashboard.keyboard.press("Escape")
+    expect(sheet).to_be_hidden()
+    expect(opener).to_be_focused()
+    check(True, "Escape closes the calculator and returns focus to its button")
+    dashboard.check("#older")
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES + 1)
+    dashboard.uncheck("#older")
+    expect(dashboard.locator("#classes tr[data-key]")).to_have_count(CLASSES)
+    opener.click()
+    expect(box).to_have_value("10")
+    check(True, "a typed score survives the page being drawn again")
+    sheet.locator("#whatif-reset").click()
+    expect(box).to_have_value("")
+    expect(sheet.locator(".what-if")).to_contain_text("85.5%")
+    check(True, "reset brings the Canvas scores back")
+    dashboard.keyboard.press("Escape")
+
+
+def weeks(dashboard) -> None:
+    title = dashboard.locator("#week-title")
+    now = title.inner_text()
+    spread = dashboard.locator("#spread")
+    handed_in = spread.inner_text()
+    dashboard.click("#week-next")
+    expect(title).not_to_have_text(now)
+    dashboard.click("#week-prev")
+    expect(title).to_have_text(now)
+    dashboard.click("#week-prev")
+    handed_in += spread.inner_text()
+    check("Turned in late" in handed_in, "what was handed in is reachable a week back")
+    expect(dashboard.locator("#late")).to_be_hidden()
+    dashboard.click("#week-now")
+    expect(title).to_have_text(now)
+    expect(dashboard.locator("#late")).to_be_visible()
+    check(True, "previous, this week and next move the spread")
+
+
+def by_hand(dashboard, stub, shots) -> None:
+    dashboard.click("#add-open")
+    view(dashboard, shots, "page-add")
+    check(focus_stays_in(dashboard, "#add-sheet"), "focus stays inside the add a class dialog")
+    dashboard.fill("#add-name", "Night class")
+    dashboard.locator(".manual-file").set_input_files(
+        files=[
+            {
+                "name": "night.pdf",
+                "mimeType": "application/pdf",
+                "buffer": mock_canvas.build_pdf("Night class syllabus"),
+            }
+        ]
+    )
+    dashboard.click("#add-save")
+    manual = dashboard.locator('tr[data-key="course_added.syllabusai_1"]')
+    expect(manual).to_contain_text("Read today")
+    expect(dashboard.locator("#add-sheet")).to_be_hidden()
+    check((1, 1) in stub.files, "a PDF added for a hand added class is read")
+
+    manual.locator('[data-action="replace"]').click()
+    dashboard.fill(".manual-text", "The final exam is on 2031-05-05.")
+    dashboard.click("#add-save")
+    expect(dashboard.locator("#add-sheet")).to_be_hidden()
+    check(
+        stub.paths("/ingest/text")[-1]["syllabus_text"].startswith("The final exam"),
+        "pasted text replaces the file",
+    )
+
+    manual.locator('[data-action="whatif"]').click()
+    verdict = dashboard.locator("#whatif-sheet .what-if")
+    expect(verdict).to_contain_text("lists 25 percent of the grade")
+    check(
+        "Not reachable" not in verdict.inner_text(),
+        "a syllabus listing part of the grade does not call a target unreachable",
+    )
+    view(dashboard, shots, "page-whatif-partial")
+    dashboard.keyboard.press("Escape")
+
+    name = "A very long class name for a studio " + "x" * 60
+    dashboard.click("#add-open")
+    dashboard.fill("#add-name", name)
+    dashboard.click("#add-save")
+    extra = dashboard.locator('tr[data-key="course_added.syllabusai_2"]')
+    expect(extra).to_contain_text("No syllabus added yet")
+    check(not overflow(dashboard), "a very long class name wraps at every width")
+    extra.locator('[data-action="remove"]').click()
+    expect(dashboard.locator("#confirm")).to_be_visible()
+    view(dashboard, shots, "page-remove-confirm")
+    dashboard.click("#remove-yes")
+    expect(extra).to_have_count(0)
+    check(True, "a hand added class is removed after a confirmation in the page")
+
+
+def pictures(dashboard, shots) -> None:
+    if not shots:
+        return
+    for scheme in ("light", "dark"):
+        dashboard.emulate_media(color_scheme=scheme)
+        for width in (1440, 1024, 400):
+            dashboard.set_viewport_size({"width": width, "height": 900})
+            shot(dashboard, shots, f"page-full-{width}-{scheme}")
+    dashboard.set_viewport_size({"width": 1440, "height": 900})
+    dashboard.locator('tr[data-key="course_localhost_310"] [data-action="whatif"]').click()
+    view(dashboard, shots, "page-whatif-dark")
+    dashboard.keyboard.press("Escape")
+    dashboard.emulate_media(color_scheme="light")
+
+
+def states(context, admin, extension_id, stub, canvas, shots) -> None:
+    """The states a student meets before and around the good one."""
+    admin.evaluate("() => chrome.storage.local.remove('canvasOrigins')")
+    first = open_dashboard(context, extension_id)
+    expect(first.locator(".welcome")).to_contain_text("Fill in your week")
+    check(not overflow(first), "first run fits every width")
+    shot(first, shots, "page-first-run")
+    first.close()
+
+    admin.evaluate("(o) => chrome.storage.local.set({ canvasOrigins: [o] })", canvas)
+    out = open_dashboard(context, extension_id)
+    expect(out.locator('#problems [data-code="signed_out"] a')).to_have_text("Open Canvas")
+    check(True, "signed out offers to open Canvas")
+    shot(out, shots, "page-signed-out")
+    out.close()
+
+    context.new_page().goto(f"{canvas}/login")
+    # One class with nothing posted.
+    context.route(
+        f"{canvas}/courses/101/assignments/syllabus",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="text/html",
+            body='<div id="course_syllabus" class="syllabus_content"></div>',
+        ),
+    )
+    stub.ingest_delay = 1.5
+    page = open_dashboard(context, extension_id)
+    page.click("#read-all")
+    expect(page.locator("#readbar-text")).to_contain_text("Reading", timeout=20000)
+    expect(page.locator('#progress [data-outcome="read"]').first).to_be_visible(timeout=20000)
+    shot(page, shots, "page-reading")
+    page.click("#cancel")
+    page.wait_for_selector("#progress[data-finished]", timeout=30000)
+    expect(page.locator("#run-end")).to_contain_text("Cancelled")
+    check(True, "reading every class names its progress and can be cancelled")
+
+    stub.ingest_delay = 0
+    stub.ingest_quota = True
+    page.click("#read-all")
+    expect(page.locator("#run-end")).to_contain_text("used up", timeout=30000)
+    check(True, "a used up allowance stops the run and says when it resets")
+    shot(page, shots, "page-quota")
+    stub.ingest_quota = False
+
+    nothing = page.locator('tr[data-key="course_localhost_101"]')
+    nothing.locator('[data-action="read"]').click()
+    expect(nothing).to_contain_text("no syllabus posted", timeout=20000)
+    check(True, "a class with no syllabus says so")
+
+    for _ in range(12):
+        page.click("#week-prev")
+    expect(page.locator("#week-sum")).to_contain_text("Nothing left to do this week.")
+    expect(page.locator("#spread .week.this .nothing")).to_have_count(7)
+    check(True, "an empty week says nothing is due")
+    shot(page, shots, "page-empty-week")
+    page.click("#week-now")
+
+    # The panel on a class where Canvas has no grade groups.
+    context.route(
+        f"{canvas}/api/v1/courses/310/assignment_groups*",
+        lambda route: route.fulfill(status=200, content_type="application/json", body="[]"),
+    )
+    panel = open_panel(context, canvas, "310")
+    expect(panel.locator("#syllabusai-status")).to_contain_text(re.compile("Ready|^$"))
+    expect(panel.locator(".syllabusai-course")).to_be_visible()
+    panel.click('[data-tab="grades"]')
+    grades = panel.locator("#syllabusai-grades")
+    expect(grades).to_contain_text("lists 25 percent of the grade")
+    text = grades.inner_text()
+    check(
+        "Not reachable" not in text and "Still to play for" not in text,
+        "the panel says the same about a partial grading table",
+    )
+    if shots:
+        grades.evaluate("(box) => box.scrollTo(0, box.scrollHeight)")
+        panel.locator("#syllabusai-panel").screenshot(path=str(shots / "panel-grades-partial.png"))
+    panel.close()
+
+    context.set_offline(True)
+    page.evaluate("() => window.dispatchEvent(new Event('offline'))")
+    expect(page.locator('#problems [data-code="offline"]')).to_be_visible()
+    check(True, "going offline is said on the page")
+    shot(page, shots, "page-offline")
+    context.set_offline(False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--shots", type=Path, help="folder for screenshots")
-    shots = parser.parse_args().shots
+    parser.add_argument("--only", nargs="+", choices=("panel", "page", "states"))
+    args = parser.parse_args()
+    shots = args.shots
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
 
@@ -484,18 +784,27 @@ def main() -> int:
             sync_playwright() as playwright,
         ):
             folder = Path(temp)
-            for allowed, run in ((False, without_permission), (True, with_permission)):
+            parts = (
+                ("panel", False, without_permission),
+                ("page", True, with_permission),
+                ("states", True, states),
+            )
+            for part, allowed, run in parts:
+                if args.only and part not in args.only:
+                    continue
                 stub = Stub()
                 server = stub_server(stub)
-                extension = extension_copy(folder, canvas, allowed)
+                extension = folder / ("granted" if allowed else "ungranted")
+                if not extension.exists():
+                    extension = extension_copy(folder, canvas, allowed)
                 context, admin, extension_id = launch(
                     playwright,
                     extension,
-                    folder / f"profile-{int(allowed)}",
+                    folder / f"profile-{part}",
                     f"http://localhost:{server.server_port}",
                     canvas,
                 )
-                print(f"File host {'allowed' if allowed else 'not allowed'}:")
+                print(f"{part}: file host {'allowed' if allowed else 'not allowed'}")
                 try:
                     run(context, admin, extension_id, stub, canvas, shots)
                 finally:
@@ -508,6 +817,9 @@ def main() -> int:
     finally:
         stop_canvas()
 
+    if CONSOLE_ERRORS:
+        raise AssertionError(f"console errors on the page: {CONSOLE_ERRORS}")
+    print("  ok  no console errors on the all classes page")
     print(f"All checks passed in {time.monotonic() - STARTED:.0f} seconds.")
     return 0
 

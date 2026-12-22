@@ -92,8 +92,16 @@
     };
   }
 
-  // Everything below assumes the rows it is given already add up to 100, which
-  // normaliseRows is what guarantees.
+  // Canvas rows add up to 100 because normaliseRows sees to it. Rows read out of
+  // a syllabus are left exactly as listed: when they fall short, the rest of the
+  // grade is unknown, and when they run over, some of it may be extra credit.
+  // Either way the score needed cannot be worked out, so it is not guessed. The
+  // tolerance covers rounding, as in three thirds listed at 33.3 each.
+  const ROUNDING = 1;
+  const listedShare = (rows) => rows.reduce((sum, r) => sum + (Number(r.weight) || 0), 0);
+  const addsUp = (rows) => Math.abs(listedShare(rows) - 100) <= ROUNDING;
+
+  // Everything below apart from that assumes the rows add up to 100.
   function currentGrade(rows) {
     const graded = rows.filter((r) => r.earnedPercent !== null && r.earnedPercent !== undefined);
     const weight = graded.reduce((sum, r) => sum + r.weight, 0);
@@ -115,11 +123,17 @@
 
   function neededScore(rows, target) {
     const remaining = remainingWeight(rows);
-    if (remaining <= 0) return null;
+    if (!addsUp(rows) || remaining <= 0) return null;
     return ((target - pointsLockedIn(rows)) * 100) / remaining;
   }
 
   function verdictFor(rows, target) {
+    if (rows.length > 0 && !addsUp(rows)) {
+      const share = Math.round(listedShare(rows) * 10) / 10;
+      return share < 100
+        ? `The syllabus lists ${share} percent of the grade. The rest is not listed, so the score you need cannot be worked out.`
+        : `The syllabus lists ${share} percent in total, which may include extra credit, so the score you need cannot be worked out.`;
+    }
     const required = neededScore(rows, target);
     if (required === null) return "Everything is graded, so this is your final result.";
     if (required <= 0) return "Already secured, even with a zero on everything left.";
@@ -209,6 +223,8 @@
     remainingWeight,
     neededScore,
     verdictFor,
+    listedShare,
+    addsUp,
   };
 
   root.SyllabusAI = Object.assign(root.SyllabusAI || {}, { grades: api });

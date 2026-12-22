@@ -831,11 +831,15 @@
         : "Canvas says";
     }
 
-    const lines = [
-      ["Where you stand", standing],
-      ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} percent of your final grade`],
-      ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`],
-    ];
+    const lines = [["Where you stand", standing]];
+    // Both of these are shares of the whole grade, which only mean something
+    // when the whole grade is listed.
+    if (lib.addsUp(asLibRows(gradeRows))) {
+      lines.push(
+        ["Locked in", `${pointsLockedIn(gradeRows).toFixed(1)} percent of your final grade`],
+        ["Still to play for", `${remainingWeight(gradeRows).toFixed(1)} percent`]
+      );
+    }
 
     lines.forEach(([label, value]) => {
       const line = document.createElement("p");
@@ -1015,6 +1019,10 @@
           `Only the text on the page was read. The attached syllabus would not open (${pdfProblem}).`
         );
         showRetry();
+      } else if (waitingQuestions.length > 0) {
+        // Its answer is about to appear. A strip inviting a question would only
+        // shorten the conversation and cut off the top of it.
+        setStatus("hidden", "");
       } else {
         setStatus("success", "Ready. Ask anything about this course.");
         setTimeout(() => setStatus("hidden", ""), 3000);

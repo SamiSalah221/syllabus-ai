@@ -136,6 +136,11 @@
   transition: max-height 0.2s, padding 0.2s;
 }
 
+/* The conversation scrolls under the strip, and the edge says so. */
+#syllabusai-status:not(.syllabusai-status-hidden) {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.14);
+}
+
 #syllabusai-status.syllabusai-status-hidden {
   max-height: 0;
   padding: 0 16px;

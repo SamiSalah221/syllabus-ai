@@ -214,3 +214,38 @@ test("what if keeps the Canvas number until a score is changed", () => {
   const edited = [rows[0], { weight: 50, earned: 100, fromCanvas: false }];
   assert.equal(grades.whatIf(edited, 90, { score: 85.5 }).standing, 90);
 });
+
+const listed = (...weights) =>
+  weights.map((weight, i) => ({ name: `Part ${i}`, weight, earned: null, fromCanvas: false }));
+
+test("a syllabus that lists part of the grade does not claim a target is gone", () => {
+  const answer = grades.whatIf(listed(25), 90, null);
+
+  assert.equal(answer.needed, null);
+  assert.match(answer.verdict, /lists 25 percent of the grade/);
+  assert.match(answer.verdict, /cannot be worked out/);
+  assert.doesNotMatch(answer.verdict, /Not reachable|secured|final result/);
+});
+
+test("a partial list with everything filled in is not called the final result", () => {
+  const rows = [{ name: "Midterm", weight: 25, earned: 80, fromCanvas: false }];
+  const answer = grades.whatIf(rows, 90, null);
+
+  assert.equal(answer.needed, null);
+  assert.equal(answer.standing, 80);
+  assert.match(answer.verdict, /cannot be worked out/);
+});
+
+test("weights listed over 100 are not turned into a needed score", () => {
+  const answer = grades.whatIf(listed(40, 40, 30), 90, null);
+
+  assert.equal(answer.needed, null);
+  assert.match(answer.verdict, /110 percent in total, which may include extra credit/);
+});
+
+test("rounded weights that nearly add to 100 still work out", () => {
+  const answer = grades.whatIf(listed(33.3, 33.3, 33.3), 90, null);
+
+  assert.ok(Math.abs(answer.needed - 90.09) < 0.01);
+  assert.match(answer.verdict, /You need 90\.1 percent/);
+});

@@ -1,338 +1,246 @@
-// Renders what lib/page.js returns, with no styling. Text always goes in through
-// textContent: class names, dates and answers come from outside.
+// The "all my classes" page. lib/page.js does the work; this loads it, keeps
+// what the page remembers between redraws, and joins the parts in page/.
 
 (function () {
   "use strict";
 
-  const page = globalThis.SyllabusAI.page.createPage({
-    chrome,
-    fetch: (url, options) => fetch(url, options),
-    parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
-  });
-  const sessionId = `all-${Date.now()}`;
+  const { model, dom, week, classes, sheets } = globalThis.Dash;
   const $ = (id) => document.getElementById(id);
-  let running = null;
+  const COLOR_KEY = "classColors";
 
-  function el(tag, text, attributes = {}) {
-    const node = document.createElement(tag);
-    if (text !== undefined && text !== null) node.textContent = text;
-    Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
-    return node;
-  }
+  const state = {
+    page: globalThis.SyllabusAI.page.createPage({
+      chrome,
+      fetch: (url, options) => fetch(url, options),
+      parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
+    }),
+    data: null,
+    shown: [],
+    labels: new Map(),
+    colors: {},
+    offset: 0,
+    loadedAt: 0,
+    blank: false,
+    allLater: false,
+    withSyllabus: 0,
+    run: null,
+    asking: false,
+    notes: new Map(), // key -> { text, origin }: what happened to a class
+    reading: new Set(),
+    whatIf: new Map(), // key -> typed scores and target, never stored
+  };
+  const sessionId = `all-${Date.now()}`;
+  let loading = null;
+  let again = false;
 
-  function button(text, onClick) {
-    const node = el("button", text, { type: "button" });
-    node.addEventListener("click", onClick);
-    return node;
-  }
+  const actions = {
+    refresh,
+    redraw,
+    read,
+    forget,
+    whatIf: (key) => sheets.openWhatIf(state, key),
+    edit: (key, intent) => sheets.openAdd(state, key, intent),
+    add: () => sheets.openAdd(state),
+  };
 
-  function when(iso) {
-    return new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  }
+  // Draws from what is already loaded, and puts focus back where it was.
+  function redraw() {
+    if (!state.data) return;
+    const active = document.activeElement;
+    const name = active && active.dataset && active.dataset.focus;
 
-  function describe(result) {
-    switch (result.outcome) {
-      case "read": return "Read.";
-      case "read_facts_pending": return "Read for questions. Dates and grading are on their way.";
-      case "busy": return "SyllabusAI is busy right now. Try again in a minute.";
-      case "read_without_dates": return `Read for questions. Dates and grading fill in after ${when(result.resetsAt)}.`;
-      case "partial": return `Only the page text was read. The attached file would not open (${result.message}).`;
-      case "needs_permission": return "The attached file needs your permission to open.";
-      case "no_syllabus": return "This class has no syllabus posted yet.";
-      case "signed_out": return "You are signed out of Canvas. Sign in to Canvas, then try again.";
-      case "quota": return `${result.message} It resets ${when(result.resetsAt)}.`;
-      case "not_started": return "Not started.";
-      default: return result.message || "Could not read this class.";
+    week.renderWeek(state, actions);
+    classes.renderTable(state, actions);
+    classes.renderReadbar(state);
+    renderProblems();
+
+    const count = state.shown.filter((c) => c.read).length;
+    const many = count === 2 ? "both" : `all ${model.spoken(Math.min(count, 15))}`;
+    $("question").placeholder = count > 1 ? `Ask ${many} classes a question` : "Ask your classes a question";
+
+    if (name && document.activeElement === document.body) {
+      const node = document.querySelector(`[data-focus="${CSS.escape(name)}"]`);
+      if (node) node.focus();
     }
   }
 
-  // One button per host. The click itself has to make the request.
-  function permissionButton(origin, then) {
-    return button(`Allow files from ${new URL(origin).hostname}`, async () => {
-      const granted = await page.grantOrigin(origin);
-      if (granted) await then();
-    });
-  }
-
-  function renderGrades(course) {
-    const box = el("div", null, { class: "grades" });
-    if (course.official) {
-      const letter = course.official.letter ? ` (${course.official.letter})` : "";
-      box.append(el("p", `Canvas says ${course.official.score} percent${letter}`, { class: "official" }));
-    }
-    const { rows, source } = course.grades;
-    if (source === "none") return box;
-
-    const edited = rows.map((row) => ({ ...row }));
-    const result = el("p", null, { class: "what-if" });
-    const target = el("input", null, { type: "number", value: "90" });
-    const update = () => {
-      const answer = page.whatIf(edited, parseFloat(target.value) || 0, course.official);
-      const standing = answer.standing === null ? "nothing graded yet" : `${Number(answer.standing).toFixed(1)} percent`;
-      result.textContent = `Where you stand: ${standing}. ${answer.verdict}`;
-    };
-
-    edited.forEach((row) => {
-      const input = el("input", null, { type: "number", step: "0.1", placeholder: "not graded" });
-      input.value = row.earned === null ? "" : row.earned;
-      input.addEventListener("input", () => {
-        row.earned = input.value.trim() === "" ? null : parseFloat(input.value);
-        row.fromCanvas = false;
-        update();
-      });
-      const label = el("label", `${row.name} (${Math.round(row.weight * 10) / 10} percent) `);
-      label.append(input);
-      box.append(label, el("br"));
-    });
-
-    target.addEventListener("input", update);
-    const label = el("label", "Grade you want ");
-    label.append(target);
-    box.append(label, result);
-    update();
-    return box;
-  }
-
-  function renderManual(course) {
-    const box = el("div");
-    const file = el("input", null, { type: "file", accept: ".pdf,.docx", class: "manual-file" });
-    const text = el("textarea", null, { placeholder: "Or paste the syllabus text here", class: "manual-text" });
-    const status = el("p", null, { class: "manual-status" });
-
-    const ingest = async (source) => {
-      status.textContent = "Reading...";
-      const result = await page.ingestManual(course.key, source);
-      status.textContent = describe(result);
-      if (result.outcome.startsWith("read")) await refresh();
-    };
-
-    file.addEventListener("change", () => file.files[0] && ingest({ file: file.files[0] }));
-    box.addEventListener("dragover", (event) => event.preventDefault());
-    box.addEventListener("drop", (event) => {
-      event.preventDefault();
-      if (event.dataTransfer.files[0]) ingest({ file: event.dataTransfer.files[0] });
-    });
-
-    const name = el("input", null, { value: course.name, class: "manual-name" });
-    box.append(
-      file,
-      text,
-      button("Read pasted text", () => ingest({ text: text.value })),
-      name,
-      button("Rename", async () => {
-        await page.renameClass(course.key, name.value);
-        await refresh();
-      }),
-      button("Remove", async () => {
-        await page.removeClass(course.key);
-        await refresh();
-      }),
-      status
+  function notice(code, title, text, extra) {
+    return dom.el(
+      "div",
+      { class: "notice", "data-code": code },
+      dom.icon("info"),
+      dom.el("p", null, dom.el("strong", null, title), ` ${text}`),
+      ...extra
     );
-    return box;
   }
 
-  function renderClass(course) {
-    const section = el("section", null, { "data-key": course.key });
-    const state = `${course.read ? "read" : "not read yet"}${course.current ? "" : ", older term"}`;
-    section.append(el("h3", `${course.name} (${state})`));
-    if (course.problem) section.append(el("p", course.problem.message));
-
-    if (course.manual) {
-      section.append(renderManual(course));
-    } else {
-      const status = el("span", null, { class: "read-status" });
-      const read = async (deep) => {
-        status.textContent = "Reading...";
-        const result = await page.readClass(course.key, { deep });
-        if (result.outcome === "read") return refresh();
-        status.textContent = describe(result);
-        if (result.outcome === "needs_permission") {
-          status.after(permissionButton(result.origin, () => read(deep)));
-        }
-        return undefined;
-      };
-      if (course.active) {
-        section.append(button(course.read ? "Read again" : "Read this class", () => read(course.read)), status);
-      }
-      if (course.missingFileOrigin) {
-        section.append(permissionButton(course.missingFileOrigin, () => read(false)));
-      }
-      if (course.read) {
-        section.append(button("Forget", async () => {
-          await page.forgetClass(course.key);
-          await refresh();
-        }));
+  function renderProblems() {
+    const box = $("problems");
+    box.textContent = "";
+    if (!navigator.onLine) {
+      box.append(notice("offline", "You are offline.", "What was saved is shown. Connect again to refresh.", []));
+    }
+    for (const problem of state.data.problems) {
+      const href = model.webUrl(problem.origin);
+      const host = href ? new URL(href).hostname : problem.origin;
+      const open = href
+        ? dom.el("a", { class: "btn", href, target: "_blank", rel: "noopener" }, "Open Canvas")
+        : null;
+      const retry = dom.button("Try again", () => refresh(), { "data-focus": `retry:${problem.origin}` });
+      if (problem.code === "signed_out") {
+        box.append(
+          notice(
+            problem.code,
+            "You are signed out of Canvas.",
+            `Sign in at ${host} to see grades and new assignments. Saved syllabus dates are still here.`,
+            [open, retry].filter(Boolean)
+          )
+        );
+      } else {
+        box.append(
+          notice(problem.code, `${host} could not be reached.`, "Check your connection, then try again.", [retry])
+        );
       }
     }
-
-    section.append(renderGrades(course));
-    return section;
   }
 
-  const GROUPS = [
-    ["overdue", "Overdue"],
-    ["thisWeek", "This week"],
-    ["nextWeek", "Next week"],
-    ["later", "Later"],
-  ];
-
-  function renderTimeline(timeline) {
-    const box = $("timeline");
-    box.textContent = "";
-    GROUPS.forEach(([key, title]) => {
-      const items = timeline.groups[key];
-      const list = el("ul", null, { "data-group": key });
-      items.forEach((item) => {
-        const date = item.hasTime ? when(item.at) : item.date;
-        const points = item.points === null ? "" : `, ${item.points} points`;
-        list.append(el("li", `${date}: ${item.title} (${item.courseName}, ${item.source}, ${item.status}${points})`));
-      });
-      box.append(el("h3", `${title} (${items.length})`), list);
-    });
+  async function assignColors(courses) {
+    const saved = (await chrome.storage.local.get(COLOR_KEY))[COLOR_KEY] || {};
+    const colors = model.assignColors(courses.map((c) => c.key), saved);
+    if (Object.keys(colors).length !== Object.keys(saved).length) {
+      await chrome.storage.local.set({ [COLOR_KEY]: colors });
+    }
+    return colors;
   }
 
-  async function refresh() {
+  async function load() {
     const includeOlder = $("older").checked;
-    const state = await page.load({ includeOlder });
-
-    const problems = $("problems");
-    problems.textContent = "";
-    state.problems.forEach((p) => problems.append(el("p", `${new URL(p.origin).hostname}: ${p.message}`, { "data-code": p.code })));
-    if (state.origins.length === 0) {
-      problems.append(el("p", "Open any course in Canvas once, then come back here to see your classes."));
-    }
-
-    const box = $("classes");
-    box.textContent = "";
-    state.classes
-      .filter((course) => course.current || includeOlder)
-      .forEach((course) => box.append(renderClass(course)));
-    if (state.classes.length === 0) box.textContent = "No classes yet.";
-
-    renderTimeline(state.timeline);
-    document.body.dataset.loaded = "true";
-
-    // Quietly bring records from an earlier version up to date, then carry on
-    // collecting dates and grading left over from last time.
-    if ((await page.upgradeRecords()) > 0) await refresh();
-    else collectFacts();
+    const data = await state.page.load({ includeOlder });
+    state.colors = await assignColors(data.classes);
+    state.labels = model.labelsFor(data.classes);
+    state.data = data;
+    state.shown = data.classes.filter((c) => c.current || includeOlder);
+    state.loadedAt = Date.now();
+    state.withSyllabus = state.shown.filter((c) => c.summary).length;
+    state.blank = !state.shown.some((c) => c.read) && data.timeline.items.length === 0;
+    redraw();
   }
 
-  async function collectFacts() {
-    if ((await page.pendingFacts()).length === 0 || running) return;
+  // One load at a time. Asking during one runs one more after it.
+  function refresh() {
+    if (loading) {
+      again = true;
+      return loading;
+    }
+    loading = (async () => {
+      do {
+        again = false;
+        await load();
+      } while (again);
+    })()
+      .catch((err) => {
+        console.error("[SyllabusAI]", err);
+        $("week-sum").textContent = "Your classes could not be loaded. Reload this page to try again.";
+      })
+      .finally(() => {
+        loading = null;
+        document.body.dataset.loaded = "true";
+      });
+    return loading;
+  }
+
+  // Quietly bring records from an earlier version up to date, then carry on
+  // collecting dates and grading left over from last time.
+  async function catchUp() {
+    if ((await state.page.upgradeRecords()) > 0) await refresh();
+    if (state.run || (await state.page.pendingFacts()).length === 0) return;
     const status = $("facts-status");
-    status.textContent = "Collecting dates and grading...";
-    await page.collectFacts({
+    status.textContent = "Collecting dates and grading.";
+    const run = await state.page.collectFacts({
       onProgress: (event) => {
-        if (event.type === "waiting") status.textContent = `SyllabusAI is busy. Next class in ${event.seconds} seconds.`;
-        if (event.type === "facts") status.textContent = `Collecting dates and grading for ${event.name}...`;
+        if (event.type === "waiting") {
+          status.textContent = `SyllabusAI is busy. Next class in ${model.plural(event.seconds, "second")}.`;
+        }
+        if (event.type === "facts") status.textContent = `Collecting dates and grading for ${event.name}.`;
         if (event.type === "outcome") refresh();
       },
     });
-    status.textContent = "";
+    const stopped = {
+      quota: `The allowance for today is used up. Dates and grading fill in ${run.resetsAt ? model.when(run.resetsAt) : "tomorrow"}.`,
+      offline: "SyllabusAI cannot be reached. Dates and grading will be collected next time.",
+    };
+    status.textContent = stopped[run.stoppedBy] || "";
   }
 
-  $("older").addEventListener("change", refresh);
+  async function read(key, deep) {
+    if (state.reading.has(key)) return;
+    state.reading.add(key);
+    state.notes.set(key, { text: "Reading." });
+    redraw();
+    let result;
+    try {
+      result = await state.page.readClass(key, { deep });
+    } catch (err) {
+      result = { outcome: err.code === "signed_out" ? "signed_out" : "failed", message: err.message };
+    }
+    state.reading.delete(key);
+    if (result.outcome === "read") state.notes.delete(key);
+    else state.notes.set(key, { text: classes.describe(result), origin: result.origin });
+    $("announce").textContent = `${dom.labelOf(state, key)}: ${classes.describe(result)}`;
+    if (result.outcome.startsWith("read") || result.outcome === "partial") await refresh();
+    else redraw();
+    if (result.outcome === "read_facts_pending") catchUp();
+  }
 
-  $("read-all").addEventListener("click", async () => {
-    const list = $("progress");
-    list.textContent = "";
-    running = new AbortController();
-    $("read-all").disabled = true;
-    $("cancel").hidden = false;
-
-    const run = await page.readEveryClass({
-      signal: running.signal,
-      onProgress: (event) => {
-        if (event.type === "waking") list.append(el("li", "Waking SyllabusAI up, this takes a moment the first time..."));
-        if (event.type === "reading") list.append(el("li", `Reading ${event.name} (${event.index + 1} of ${event.total})`));
-        if (event.type === "waiting") list.append(el("li", `Waiting ${event.seconds} seconds before the next class.`));
-        if (event.type === "facts") list.append(el("li", `Collecting dates and grading for ${event.name}`));
-        if (event.type === "outcome") list.append(el("li", `${event.name}: ${describe(event)}`, { "data-outcome": event.outcome }));
-      },
-    });
-
-    if (run.results.length === 0) list.append(el("li", run.message || "Every class has already been read."));
-    if (run.stoppedBy === "quota") list.append(el("li", `Stopped: the allowance for today is used up. It resets ${when(run.resetsAt)}.`));
-    if (run.stoppedBy === "cancelled") list.append(el("li", "Cancelled."));
-    if (run.stoppedBy === "signed_out") list.append(el("li", "Stopped: you are signed out of Canvas."));
-    if (run.stoppedBy === "offline") list.append(el("li", "Stopped: SyllabusAI cannot be reached right now."));
-
-    $("read-all").disabled = false;
-    $("cancel").hidden = true;
-    running = null;
+  async function forget(key) {
+    await state.page.forgetClass(key);
+    state.notes.delete(key);
     await refresh();
-    list.dataset.finished = "true";
-  });
+  }
 
-  $("cancel").addEventListener("click", () => running && running.abort());
-
-  $("add").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await page.addClass($("add-name").value);
-    $("add-name").value = "";
-    await refresh();
-  });
-
-  $("ask").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    $("answer").textContent = "";
-    let answer = "";
-    $("sources").textContent = "";
-    const question = $("question").value;
-    $("question").value = "";
-    $("ask-status").textContent = "Asking...";
-    let failed = false;
-    $("skipped").textContent = "";
-
-    await page.ask({
-      question,
-      sessionId,
-      onEvent: (message) => {
-        if (message.type === "token") {
-          answer += message.content;
-          $("answer").replaceChildren(globalThis.SyllabusAI.markdown.render(document, answer));
-        }
-        if (message.type === "sources") {
-          $("sources").textContent = "";
-          message.sources.forEach((s) => $("sources").append(el("li", `${s.course_name}: ${s.content}`)));
-        }
-        if (message.type === "waiting") $("ask-status").textContent = `Sending your classes again, waiting ${message.seconds} seconds...`;
-        if (message.type === "skipped" || message.type === "limited") {
-          const names = message.courses.map((c) => c.course_name).join(", ");
-          $("skipped").textContent = `Not included in this answer: ${names}.`;
-        }
-        if (message.type === "busy") {
-          answer = "";
-          $("ask-status").textContent = `SyllabusAI is busy right now. Trying again in ${message.seconds} seconds.`;
-        }
-        if (message.type === "error") {
-          failed = true;
-          // Nothing typed is lost: it goes back in the box.
-          $("question").value = question;
-          $("ask-status").textContent =
-            message.code === "busy"
-              ? "SyllabusAI is still busy. Your question is back in the box. Send it again in a minute."
-              : message.error;
-        }
-      },
-    });
-    if (!failed) $("ask-status").textContent = "";
-  });
+  function moveTo(offset) {
+    state.offset = offset;
+    state.allLater = false;
+    redraw();
+  }
 
   // Reached from the panel when Chrome would not ask for permission from there.
-  const wanted = new URLSearchParams(location.search).get("grant");
-  if (wanted && /^https?:\/\//.test(wanted)) {
+  function offerGrant() {
+    const wanted = model.webUrl(new URLSearchParams(location.search).get("grant"));
+    if (!wanted) return;
     const box = $("grant");
     box.hidden = false;
-    box.append(
-      el("p", "A syllabus file is kept on another site. Allow it, then return to your course and read it again."),
-      permissionButton(wanted, async () => {
-        box.textContent = "Allowed. Return to your course and read it again.";
-      })
+    const text = dom.el(
+      "p",
+      null,
+      "A syllabus file is kept on another site. Allow it, then return to your course and read it again."
     );
+    const allow = classes.permissionButton(
+      state.page,
+      wanted,
+      () => {
+        box.textContent = "Allowed. Return to your course and read it again.";
+      },
+      "grant"
+    );
+    box.append(text, allow);
   }
 
-  refresh();
+  sheets.wire(state, actions);
+  $("week-prev").addEventListener("click", () => moveTo(state.offset - 1));
+  $("week-next").addEventListener("click", () => moveTo(state.offset + 1));
+  $("week-now").addEventListener("click", () => moveTo(0));
+  $("older").addEventListener("change", refresh);
+  $("read-all").addEventListener("click", () => classes.readEveryClass(state, actions));
+  $("read-on").addEventListener("click", () => classes.readEveryClass(state, actions, true));
+  $("cancel").addEventListener("click", () => state.run && state.run.abort());
+  $("ask").addEventListener("submit", (event) => {
+    event.preventDefault();
+    sheets.ask(state, sessionId);
+  });
+  window.addEventListener("online", () => refresh());
+  window.addEventListener("offline", () => state.data && renderProblems());
+
+  offerGrant();
+  refresh().then(catchUp);
 })();
