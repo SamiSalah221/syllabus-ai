@@ -107,3 +107,16 @@ test("an old record is brought up to date once, at no model cost", async () => {
   const offline = { assignmentRows: async () => Promise.reject(new Error("no")) };
   assert.equal(await courses.upgradeRecord({ entry, courseId: 1, client: offline, ingest }), null);
 });
+
+test("a school that sends no term dates is read from the term name", () => {
+  const break_ = new Date("2026-12-22T12:00:00Z");
+  const current = (c) => courses.isCurrentCourse(c, break_);
+  // What ASU sent on 2026-12-22: names, no end dates, created months before.
+  assert.equal(current({ term: "2026 Fall C", startsAt: "2026-08-20T07:00:00Z", createdAt: "2026-07-28T00:00:00Z" }), true);
+  assert.equal(current({ term: "2026 Spring C", createdAt: "2026-01-02T00:00:00Z" }), false);
+  assert.equal(current({ term: "Spring 2027", createdAt: "2026-11-01T00:00:00Z" }), true);
+  assert.equal(current({ term: "", name: "CSE 330 (2026 Spring C)", createdAt: "2026-01-02T00:00:00Z" }), false);
+  // Real dates still win over the name, and a name with no season changes nothing.
+  assert.equal(current({ term: "Spring 2026", endsAt: "2026-12-20T00:00:00Z" }), true);
+  assert.equal(current({ term: "Default Term", createdAt: "2026-09-01T00:00:00Z" }), true);
+});

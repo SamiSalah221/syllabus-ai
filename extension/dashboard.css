@@ -154,6 +154,7 @@ button.entry:hover .code { text-decoration: underline; }
 .late h2 { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--late); white-space: nowrap; padding-top: 1px; }
 .late ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; flex: 1; min-width: 0; }
 .late li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-content: start; }
+.late .rest { display: block; grid-column: 1 / -1; }
 .late .title { font-weight: 600; color: var(--strong); overflow-wrap: anywhere; }
 .late .meta { grid-column: 2; font-size: 13px; }
 .late .meta b { color: var(--late); }

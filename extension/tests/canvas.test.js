@@ -128,3 +128,17 @@ test("reading a course keeps what it can and names the host it needs", async (t)
   assert.equal(read.needsOrigin, "https://files.example");
   assert.equal(read.fileProblem, "Syllabus.pdf: no permission");
 });
+
+test("a policy on another site is not part of the syllabus", () => {
+  // CSE 485 links its syllabus and a Board of Regents policy side by side, and
+  // the student was asked to allow a site that had nothing to do with the class.
+  const links = [
+    element({ href: "/courses/9/files/1?wrap=1" }, "PDF Version of Current Syllabus"),
+    element({ href: "https://public.azregents.edu/Policy%20Manual/5-308.pdf" }, "5-308 F.14"),
+    element({ href: "https://prof.example.edu/cse9.pdf" }, "Course syllabus"),
+  ];
+  const doc = page({ all: { "a[href]": links } });
+  const names = (deep) => canvas.findAttachedFiles(doc, 9, ORIGIN, deep).map((f) => f.name);
+  assert.deepEqual(names(false), ["PDF Version of Current Syllabus", "Course syllabus"]);
+  assert.deepEqual(names(true), ["PDF Version of Current Syllabus", "Course syllabus"]);
+});

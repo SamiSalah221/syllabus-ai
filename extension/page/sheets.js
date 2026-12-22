@@ -221,7 +221,8 @@
       el(
         "td",
         null,
-        el("blockquote", { class: "passage" }, source.content),
+        // A passage is cut mid document, so it can open on the last full stop.
+        el("blockquote", { class: "passage" }, String(source.content || "").replace(/^[\s.,;:)]+/, "")),
         el("cite", null, `From the ${SOURCE_NAMES[source.source_type] || "syllabus"}`)
       )
     );

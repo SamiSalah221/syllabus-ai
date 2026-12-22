@@ -27,6 +27,26 @@
   // Version 2.0 read the first breadcrumb, which on real Canvas is the dashboard.
   const isBadName = (name) => !name || /^(my )?dashboard$|^course$/i.test(name.trim());
 
+  // Some schools give Canvas no term dates at all (ASU is one), and then the
+  // name is the only thing that says when a course was: "2026 Spring C". Months
+  // are rough on purpose. Winter is left out because schools disagree on which
+  // year it belongs to.
+  const SEASONS = { spring: [0, 5], summer: [4, 8], fall: [7, 12], autumn: [7, 12] };
+
+  function namedTerm(...names) {
+    for (const name of names) {
+      const text = typeof name === "string" ? name : "";
+      const found =
+        text.match(/\b(20\d\d)\s*(spring|summer|fall|autumn)\b/i) ||
+        text.match(/\b(spring|summer|fall|autumn)\s*(20\d\d)\b/i);
+      if (!found) continue;
+      const [year, season] = /^\d/.test(found[1]) ? [found[1], found[2]] : [found[2], found[1]];
+      const [from, to] = SEASONS[season.toLowerCase()];
+      return { start: new Date(Number(year), from, 1).getTime(), end: new Date(Number(year), to, 1).getTime() };
+    }
+    return null;
+  }
+
   // Whether a Canvas course belongs to the term going on now. Canvas keeps years
   // of courses "active", so dates decide. A month of grace keeps last term in
   // view over a break.
@@ -38,6 +58,10 @@
 
     if (!Number.isNaN(start) && start > today + 45 * DAY_MS) return false;
     if (!Number.isNaN(end)) return end >= today - 30 * DAY_MS;
+
+    const named = namedTerm(course.term, course.name);
+    if (named) return named.start <= today + 45 * DAY_MS && named.end >= today - 30 * DAY_MS;
+
     if (!Number.isNaN(start)) return start >= today - 200 * DAY_MS;
 
     const created = at(course.createdAt);

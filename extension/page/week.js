@@ -7,6 +7,7 @@
   const model = globalThis.Dash.model;
   const $ = (id) => document.getElementById(id);
   const LATER_SHOWN = 10;
+  const LATE_SHOWN = 4;
 
   function el(tag, attributes, ...children) {
     const node = document.createElement(tag);
@@ -59,6 +60,11 @@
       const from = view.overdueEarlier ? " from before this week" : "";
       sum.append(" ", el("span", { class: "lateword" }, `${view.overdue.length} late`), `${from}.`);
     }
+    if (state.offset !== 0) {
+      // Looking at another week, "nothing left" must not hide what was missed in it.
+      const missed = view.overdue.filter((item) => item.date >= view.start && item.date < model.addDays(view.start, 7)).length;
+      if (missed > 0) sum.append(" ", el("span", { class: "lateword" }, `${missed} missed`), ".");
+    }
     if (view.turnedIn > 0) sum.append(` ${view.turnedIn} already turned in.`);
   }
 
@@ -109,7 +115,10 @@
     if (box.hidden) return;
 
     const today = state.data.timeline.today;
-    const rows = view.overdue.map((item) => {
+    // Newest first, and only a few: by the end of a term old missing work would
+    // otherwise push the week off the screen.
+    const newest = [...view.overdue].sort((a, b) => b.date.localeCompare(a.date));
+    const rows = (state.allLate ? newest : newest.slice(0, LATE_SHOWN)).map((item) => {
       const due = `${model.formatDay(item.date, { weekday: "long" })}, ${model.longDay(item.date, today)}`;
       const at = item.hasTime ? ` at ${model.clock(item.at)}` : "";
       return el(
@@ -125,6 +134,15 @@
         )
       );
     });
+    if (view.overdue.length > LATE_SHOWN) {
+      const text = state.allLate ? "Show only the newest" : `Show all ${view.overdue.length}`;
+      const toggle = () => {
+        state.allLate = !state.allLate;
+        renderLate(state, view);
+        box.querySelector("[data-focus]").focus();
+      };
+      rows.push(el("li", { class: "rest" }, button(text, toggle, { class: "linkbtn", "data-focus": "late:more" })));
+    }
     box.append(el("h2", { id: "h-late" }, icon("warn"), `Late, ${view.overdue.length}`), el("ul", null, ...rows));
   }
 

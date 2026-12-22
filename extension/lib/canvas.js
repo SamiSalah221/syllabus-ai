@@ -139,6 +139,11 @@
       const looksLikeDocument = /\.(pdf|docx)/i.test(haystack);
       const namedLikeSyllabus = /syllab|course info|greensheet|outline/i.test(haystack);
 
+      // A document on another site is usually a policy the syllabus cites, not
+      // part of it. Asking permission to open that one is asking for nothing.
+      const elsewhere = new URL(href, origin).origin !== new URL(origin).origin;
+      if (elsewhere && !/\/files\/\d+/.test(href) && !namedLikeSyllabus) return;
+
       // A normal read takes the document that announces itself as the syllabus.
       // A deeper search takes every attachment, because the grading policy is
       // often a separate file with a name nothing could have guessed.
@@ -370,7 +375,12 @@
     async function fetchDocument(url) {
       const response = await fetch(url, { credentials });
       if (!response.ok) {
-        throw new CanvasError(`http_${response.status}`, `that file returned ${response.status}`, response.status);
+        const why = [401, 403].includes(response.status)
+          ? "Canvas does not let you open it"
+          : response.status < 500
+            ? "the link to it is broken in Canvas"
+            : "Canvas had a problem sending it";
+        throw new CanvasError(`http_${response.status}`, why, response.status);
       }
 
       const bytes = new Uint8Array(await response.arrayBuffer());
