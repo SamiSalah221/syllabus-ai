@@ -198,7 +198,8 @@ def main() -> int:
     answer = plain(after.get("answer", "") if isinstance(after, dict) else "")
     checks.check(
         "a visitor still sees the real sample",
-        "dance" not in answer.lower(),
+        # Not "dance": a syllabus that mentions attendance contains it.
+        "interpretive" not in answer.lower(),
         answer[:70],
     )
 
