@@ -74,7 +74,7 @@ ul, ol { list-style: none; }
 a { color: var(--link); }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-button:disabled { cursor: default; opacity: 0.55; }
+button:disabled, button[aria-disabled="true"] { cursor: default; opacity: 0.55; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
 .sprite { position: absolute; width: 0; height: 0; }
@@ -92,7 +92,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 .btn-danger { border-color: var(--late); color: var(--late); }
 .btn-icon { width: 36px; padding: 0; flex: none; }
 .linkbtn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; color: var(--link); font-size: 13px; font-weight: 600; }
-.linkbtn:hover:not(:disabled) { text-decoration: underline; }
+.linkbtn:hover:not(:disabled, [aria-disabled="true"]) { text-decoration: underline; }
 .linkbtn.danger { color: var(--late); margin-right: auto; }
 
 /* Top bar */
@@ -189,6 +189,7 @@ button.entry:hover .code { text-decoration: underline; }
 .item .meta > span:not(:last-child)::after { content: "·"; margin-left: 6px; font-weight: 400; }
 .src, .turned, .owed { display: inline-flex; align-items: center; gap: 3px; }
 .turned { color: var(--done); font-weight: 700; }
+.settled { font-weight: 700; }
 .owed { color: var(--late); font-weight: 700; }
 .item .meta .icon { width: 12px; height: 12px; }
 .kind { display: inline-block; margin-bottom: 2px; padding: 0 5px; border: 1.5px solid var(--strong); border-radius: 3px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--strong); }
@@ -274,6 +275,8 @@ dialog h2 { font-family: var(--serif); font-size: 26px; line-height: 1.15; font-
 
 #answer-state { margin-top: 12px; font-size: 15px; color: var(--muted); }
 #answer-state:empty { display: none; }
+#answer-countdown { margin-top: 12px; font-size: 15px; color: var(--muted); }
+#answer-countdown:empty { display: none; }
 #answer-state.ask-error { padding: 14px 16px; background: var(--late-fill); border: 1px solid var(--late-line); border-radius: 8px; color: var(--ink); }
 #answer-state.ask-error b { display: block; color: var(--late); }
 #answer { margin-top: 14px; font-size: 15px; overflow-wrap: anywhere; }

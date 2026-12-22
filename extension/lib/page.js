@@ -35,7 +35,7 @@
     const clients = new Map();
     let classes = [];
     let showOlder = false;
-    let collecting = null;
+    let job = null; // the one run collecting dates and grading
 
     // Older terms are listed but left out of dates, reading and questions unless
     // the student asks for them.
@@ -75,10 +75,19 @@
         }
       }
 
-      classes = lib.courses.mergeWithActive(lib.courses.listSaved(all), active, now());
+      // Built aside and swapped in whole: a run starting meanwhile must not
+      // replace the objects the groups are about to be put on.
+      const list = lib.courses.mergeWithActive(lib.courses.listSaved(all), active, now());
+
+      // Remembered for the day Canvas cannot be asked.
+      for (const course of list) {
+        if (!course.manual && course.origin in active && course.key in all && all[course.key].current !== course.current) {
+          await store.note(course.key, { current: course.current });
+        }
+      }
 
       const live = new Map();
-      await inBatches(classes.filter((c) => c.active && shown(c)), async (course) => {
+      await inBatches(list.filter((c) => c.active && shown(c)), async (course) => {
         const client = clientFor(course.origin);
         const [assignments, groups] = await Promise.allSettled([
           client.assignmentsWithSubmissions(course.courseId),
@@ -89,6 +98,7 @@
         const failed = [assignments, groups].find((r) => r.status === "rejected");
         if (failed) course.problem = { code: failed.reason.code || "failed", message: failed.reason.message };
       });
+      classes = list;
 
       const timeline = lib.timeline.buildTimeline(
         classes.filter(shown).map((c) => ({
@@ -105,7 +115,7 @@
           ...c,
           summary: entry.summary || null,
           factsPending: entry.extraction === "deferred_busy",
-          grades: lib.grades.gradeRows(groups, entry.summary && entry.summary.grading),
+          grades: lib.grades.gradeRows(groups, entry.summary && entry.summary.grading, { weighted: c.weighted }),
         })),
         timeline,
         problems,
@@ -140,8 +150,8 @@
       classes = classes.map((c) => {
         const fresh = saved.get(c.key);
         return fresh
-          ? { ...c, read: fresh.read, extraction: fresh.extraction, missingFileOrigin: fresh.missingFileOrigin, entry: fresh.entry }
-          : { ...c, read: false, extraction: null, missingFileOrigin: null, entry: {} };
+          ? { ...c, read: fresh.read, readAt: fresh.readAt, extraction: fresh.extraction, missingFileOrigin: fresh.missingFileOrigin, entry: fresh.entry }
+          : { ...c, read: false, readAt: 0, extraction: null, missingFileOrigin: null, entry: {} };
       });
     }
 
@@ -161,17 +171,17 @@
           name: course.active ? course.name : null,
           ingest: (body) => send({ type: "INGEST", ...body, canvasHost: course.host }),
         });
-        if (patch) {
-          await store.save(course.key, patch);
-          changed += 1;
-        }
+        if (patch && (await store.update(course.key, patch))) changed += 1;
       }
       await refreshSaved();
       return changed;
     }
 
-    async function saveRead(key, result, text, extra) {
-      await store.save(key, {
+    // Returns null when the class went away while it was being read. create is
+    // for the two places a class is read for the first time.
+    async function saveRead(key, result, text, extra, { create = false } = {}) {
+      return (create ? store.create : store.update)(key, {
+        readAt: now().getTime(),
         version: lib.courses.RECORD_VERSION,
         syllabusText: text,
         summary: (result.data && result.data.summary) || null,
@@ -193,7 +203,7 @@
         syllabusText: entry.syllabusText,
         assignments: entry.assignments,
       });
-      if (again.success) await saveRead(key, again, entry.syllabusText, {});
+      if (again.success && !(await saveRead(key, again, entry.syllabusText, {}))) return { outcome: "removed" };
       return lib.readall.ingestOutcome(again, { now: now() });
     }
 
@@ -206,31 +216,78 @@
       );
     }
 
-    // One run at a time: the page calls this on opening and after reading.
-    function collectFacts({ signal, onProgress } = {}) {
-      if (collecting) return collecting;
-      collecting = (async () => {
-        const waiting = await pendingFacts();
-        if (waiting.length === 0) return { results: [], stoppedBy: null, resetsAt: null };
-        if (!(await send({ type: "WAKE" })).success) {
-          return { results: [], stoppedBy: "offline", resetsAt: null };
+    function startJob() {
+      const own = { controller: new AbortController(), listeners: new Set(), last: null, more: false };
+      const { signal } = own.controller;
+      const tell = (event) => {
+        own.last = event;
+        own.listeners.forEach((listen) => listen(event));
+      };
+      const finished = (stoppedBy = null, resetsAt = null, results = []) => ({ results, stoppedBy, resetsAt });
+
+      async function work() {
+        const results = [];
+        const tried = new Set();
+        let awake = false;
+        for (;;) {
+          // Classes can start waiting while this runs, so look again.
+          own.more = false;
+          const waiting = (await pendingFacts()).filter((c) => !tried.has(c.key));
+          if (waiting.length === 0) {
+            if (own.more) continue;
+            return finished(null, null, results);
+          }
+          if (!awake && !(await send({ type: "WAKE" })).success) return finished("offline", null, results);
+          awake = true;
+          waiting.forEach((c) => tried.add(c.key));
+          const run = await lib.readall.collectFacts({
+            courses: waiting.map((c) => ({ ...c, retryAt: c.entry.factsRetryAt })),
+            now: () => now().getTime(),
+            signal,
+            onProgress: tell,
+            factsFor: async (course) => {
+              const entry = await store.get(course.key);
+              if (!entry) return { outcome: "removed" };
+              const identity = { courseId: course.courseId, courseName: entry.courseName, canvasHost: course.host };
+              return factsAgain(course.key, identity, entry);
+            },
+          });
+          results.push(...run.results);
+          if (run.stoppedBy) return finished(run.stoppedBy, run.resetsAt, results);
         }
-        return lib.readall.collectFacts({
-          courses: waiting.map((c) => ({ ...c, retryAt: c.entry.factsRetryAt })),
-          now: () => now().getTime(),
-          signal,
-          onProgress,
-          factsFor: async (course) => {
-            const entry = await store.get(course.key);
-            if (!entry) return { outcome: "failed", message: "That class was removed." };
-            const identity = { courseId: course.courseId, courseName: entry.courseName, canvasHost: course.host };
-            return factsAgain(course.key, identity, entry);
-          },
-        });
-      })().finally(() => {
-        collecting = null;
+      }
+
+      // Cancelling answers every caller at once. A request already sent is left
+      // to finish by itself.
+      const cancelled = new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve(finished("cancelled")));
       });
-      return collecting;
+      own.promise = Promise.race([work(), cancelled]).finally(() => {
+        if (job === own) job = null;
+      });
+      return own;
+    }
+
+    // One run at a time: the page calls this on opening and after reading. A
+    // later caller joins the run in progress, hears its progress and can cancel
+    // it.
+    function collectFacts({ signal, onProgress } = {}) {
+      if (!job || job.controller.signal.aborted) job = startJob();
+      const own = job;
+      own.more = true;
+      if (onProgress) {
+        own.listeners.add(onProgress);
+        if (own.last) onProgress(own.last);
+      }
+      const abort = () => own.controller.abort();
+      if (signal) {
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort);
+      }
+      return own.promise.finally(() => {
+        own.listeners.delete(onProgress);
+        if (signal) signal.removeEventListener("abort", abort);
+      });
     }
 
     async function readClass(key, { deep = false, signal } = {}) {
@@ -238,7 +295,8 @@
       if (!course || course.manual) {
         return { outcome: "failed", message: "That class cannot be read from Canvas." };
       }
-      const entry = (await store.get(key)) || {};
+      const before = await store.get(key);
+      const entry = before || {};
       const identity = {
         courseId: course.courseId,
         courseName: course.name,
@@ -268,14 +326,17 @@
       );
 
       if (result.success) {
+        // A class that was saved when this began and is gone now was forgotten.
         // For a file course the text to keep is what the server read out of the
         // file, never the page, which may be one sentence and a link.
-        await saveRead(key, result, files.length > 0 ? result.data.text || "" : syllabusText, {
-          courseName: course.name,
-          origin: course.origin,
-          assignments,
-          missingFileOrigin: needsOrigin,
-        });
+        const saved = await saveRead(
+          key,
+          result,
+          files.length > 0 ? result.data.text || "" : syllabusText,
+          { courseName: course.name, origin: course.origin, assignments, missingFileOrigin: needsOrigin, current: course.current },
+          { create: !before }
+        );
+        if (!saved) return { outcome: "removed" };
       }
 
       return lib.readall.ingestOutcome(result, {
@@ -398,7 +459,8 @@
 
       const result = await send(message);
       if (result.success) {
-        await saveRead(key, result, source.file ? result.data.text || "" : message.syllabusText, { manual: true });
+        const saved = await saveRead(key, result, source.file ? result.data.text || "" : message.syllabusText, { manual: true });
+        if (!saved) return { outcome: "removed" };
       }
       return lib.readall.ingestOutcome(result, { filesRead: source.file ? 1 : 0, now: now() });
     }

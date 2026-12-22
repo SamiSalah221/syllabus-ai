@@ -255,6 +255,7 @@
             startsAt: (c.term && c.term.start_at) || c.start_at || null,
             endsAt: (c.term && c.term.end_at) || c.end_at || null,
             createdAt: c.created_at || null,
+            weighted: c.apply_assignment_group_weights,
             official:
               score === null || score === undefined
                 ? null
@@ -266,6 +267,12 @@
     async function courseName(courseId) {
       const raw = await json(`/api/v1/courses/${courseId}`);
       return (raw && (raw.name || raw.course_code)) || null;
+    }
+
+    // false when the course grades on points, whatever weights its groups carry.
+    async function weighted(courseId) {
+      const raw = await json(`/api/v1/courses/${courseId}`);
+      return raw ? raw.apply_assignment_group_weights : undefined;
     }
 
     // The rows sent with a syllabus: no submission and no score.
@@ -414,6 +421,7 @@
       list,
       activeCourses,
       courseName,
+      weighted,
       assignmentRows,
       syllabus,
       assignments,

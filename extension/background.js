@@ -447,7 +447,7 @@ async function streamAllCourses(port, message) {
           course.canvas_host
         );
         if (rebuilt.success && rebuilt.data.summary) {
-          await store.save(keyOf(course), { summary: rebuilt.data.summary });
+          await store.update(keyOf(course), { summary: rebuilt.data.summary });
         }
         return rebuilt;
       },

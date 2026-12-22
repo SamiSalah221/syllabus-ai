@@ -50,7 +50,10 @@
       sum.textContent = "No classes read yet, so this week is blank.";
       return;
     }
-    const left = view.left === 0 ? "Nothing left to do this week." : `${model.plural(view.left, "thing")} left.`;
+    const left = model.headline(view.left, state.offset, {
+      saved: !navigator.onLine || state.data.problems.length > 0,
+      partial: state.shown.some((c) => c.problem),
+    });
     sum.append(el("b", null, left));
     if (state.offset === 0 && view.overdue.length > 0) {
       const from = view.overdueEarlier ? " from before this week" : "";
@@ -141,6 +144,8 @@
     const meta = el("span", { class: "meta" });
     if (item.status === "done") meta.append(el("span", { class: "turned" }, icon("check"), "Turned in"));
     if (item.status === "late") meta.append(el("span", { class: "turned" }, icon("check"), "Turned in late"));
+    if (item.status === "excused") meta.append(el("span", { class: "settled" }, "Excused"));
+    if (item.status === "graded") meta.append(el("span", { class: "settled" }, "Graded"));
     if (item.owed) {
       const text = item.status === "missing" ? "Missing" : "Past due";
       meta.append(el("span", { class: "owed" }, icon("warn"), text));
@@ -299,7 +304,8 @@
   }
 
   function renderWeek(state, actions) {
-    const view = model.weekModel(state.data.timeline, state.offset, state.withSyllabus);
+    // Every class shown counts, so "All classes" is only said when it is true.
+    const view = model.weekModel(state.data.timeline, state.offset, state.shown.length);
     renderHead(state, view);
     renderStanding(state, actions.whatIf);
     renderLate(state, view);

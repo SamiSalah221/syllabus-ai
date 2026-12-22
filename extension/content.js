@@ -53,12 +53,14 @@
   async function fetchCanvasGrades(courseId) {
     gradeProblem = null;
 
-    const [groups, enrollment] = await Promise.all([
+    const [groups, enrollment, weighted] = await Promise.all([
       fetchAssignmentGroups(courseId),
       fetchCurrentScore(courseId),
+      // Without the setting the groups are taken at their word, as before.
+      canvas.weighted(courseId).catch(() => undefined),
     ]);
 
-    return { groups, official: enrollment };
+    return { groups, official: enrollment, weighted };
   }
 
   function noteGradeProblem(where, err) {
@@ -258,6 +260,7 @@
   // work when the server cannot be reached at all.
   const CACHE_KEY = `course_${window.location.hostname}_${courseId}`;
   let cached = {};
+  const store = courses.createStore(chrome.storage.local);
 
   function loadCache() {
     return new Promise((resolve) => {
@@ -270,19 +273,37 @@
     });
   }
 
-  function saveCache(patch) {
-    cached = { ...cached, ...patch, origin: window.location.origin, updatedAt: Date.now() };
-    chrome.storage.local.set({ [CACHE_KEY]: cached }, pruneCache);
-  }
-
-  // Local storage for an extension is capped, and a syllabus is a few kilobytes,
-  // so a student who takes four years of courses would eventually fill it.
-  function pruneCache() {
-    chrome.storage.local.get(null, (all) => {
-      const stale = globalThis.SyllabusAI.courses.pruneKeys(all);
-      if (stale.length > 0) chrome.storage.local.remove(stale);
+  // Only the patch is written, over what is stored now: the all classes page or
+  // another tab may have changed this class since this tab read it. create is
+  // for reading a class that was not saved, the one time a record is made here.
+  // The store also keeps the number of saved classes within bounds.
+  function saveCache(patch, { create = false } = {}) {
+    const full = { ...patch, origin: window.location.origin };
+    cached = { ...cached, ...full, updatedAt: Date.now() };
+    return (create ? store.create : store.update)(CACHE_KEY, full).then((entry) => {
+      if (entry) cached = entry;
     });
   }
+
+  // What is written elsewhere is picked up, so this tab never sends old text.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const change = area === "local" && changes[CACHE_KEY];
+    // A read in progress here is putting cached together itself.
+    if (!change || isIngesting) return;
+    if (change.newValue) {
+      // This tab hears its own writes too, and those change nothing here.
+      const facts = (entry) => JSON.stringify([entry.syllabusText, entry.summary, entry.extraction]);
+      if (facts(change.newValue) !== facts(cached)) factsLoaded = false;
+      cached = change.newValue;
+      isIngested = !!cached.syllabusText;
+    } else {
+      // Removed or forgotten. Nothing of it is kept to be written back.
+      cached = {};
+      isIngested = false;
+      factsLoaded = false;
+      gradeRows = null;
+    }
+  });
 
   async function findCourseName() {
     try {
@@ -630,12 +651,12 @@
 
     panel.textContent = "Reading your grades from Canvas...";
 
-    const { groups, official } = await fetchCanvasGrades(courseId);
+    const { groups, official, weighted } = await fetchCanvasGrades(courseId);
     officialGrade = official;
 
     // Weights from Canvas, then points, then whatever the syllabus said, with
     // the student filling in their own scores. See lib/grades.js.
-    const built = lib.gradeRows(groups, cached.summary && cached.summary.grading);
+    const built = lib.gradeRows(groups, cached.summary && cached.summary.grading, { weighted });
     if (built.source === "none") {
       panel.textContent =
         "Canvas has no grades for this course yet, and no grading breakdown was found in the syllabus, so there is nothing to work from here.";
@@ -663,7 +684,7 @@
   const SOURCE_NOTE = {
     canvas: "Weights and scores came from Canvas. Change anything to try a what if.",
     "canvas-points":
-      "This course grades on points rather than weights, so each category is shown as its share of the points available.",
+      "This course grades on points rather than weights, so each category is shown as its share of all the points posted.",
     syllabus:
       "Canvas had no grades to read, so these weights came from the syllabus. Fill in what you have scored.",
   };
@@ -696,7 +717,7 @@
 
     const note = document.createElement("p");
     note.className = "syllabusai-grades-note";
-    note.textContent = SOURCE_NOTE[gradeSource];
+    note.textContent = `${SOURCE_NOTE[gradeSource]} A score you type counts as the final score for that whole category.`;
     panel.appendChild(note);
 
     // Say why rather than quietly behaving like the older version.
@@ -768,10 +789,10 @@
     targetInput.min = "0";
     targetInput.max = "150";
     targetInput.step = "1";
-    targetInput.value = targetGrade;
+    targetInput.value = targetGrade === null ? "" : targetGrade;
     targetInput.addEventListener("input", () => {
       const parsed = parseFloat(targetInput.value);
-      targetGrade = isNaN(parsed) ? 0 : parsed;
+      targetGrade = isNaN(parsed) ? null : parsed;
       renderVerdict();
     });
 
@@ -918,6 +939,10 @@
 
     setStatus("loading", "Reading your syllabus...");
 
+    // Whether there is a record to begin with: one that goes away while this
+    // runs was forgotten, and is not made again.
+    const before = await store.get(CACHE_KEY);
+
     let read;
     try {
       read = await canvas.readCourse(courseId, {
@@ -987,7 +1012,8 @@
         missingFileOrigin: needsOrigin,
         // Why the facts are or are not there, so the Facts tab can say.
         extraction: result.data.extraction || null,
-      });
+        readAt: Date.now(),
+      }, { create: !before });
       factsLoaded = false;
 
       const deferred = (result.data.extraction || "").startsWith("deferred");
@@ -1169,7 +1195,7 @@
 
   function showBusy(typingId, seconds) {
     const typing = document.querySelector(`#${typingId} .syllabusai-msg-content`);
-    if (typing) typing.textContent = `SyllabusAI is busy right now. Trying again in ${seconds} seconds.`;
+    if (typing) typing.textContent = `SyllabusAI is busy right now. Trying again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
     scrollToBottom();
   }
 

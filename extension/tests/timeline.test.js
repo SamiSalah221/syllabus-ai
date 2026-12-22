@@ -101,7 +101,7 @@ test("statuses and groups", () => {
   const titles = (name) => groups[name].map((i) => `${i.title}:${i.status}`);
 
   assert.deepEqual(titles("overdue"), ["missed:missing", "unsent:due"]);
-  assert.deepEqual(titles("thisWeek"), ["Today:info", "excused:done", "sunday:due"]);
+  assert.deepEqual(titles("thisWeek"), ["Today:info", "excused:excused", "sunday:due"]);
   assert.deepEqual(titles("nextWeek"), ["monday:due"]);
   assert.deepEqual(titles("later"), ["later:due"]);
   assert.deepEqual(titles("past"), ["handed in:done", "late one:late", "on paper:info", "Gone:info"]);

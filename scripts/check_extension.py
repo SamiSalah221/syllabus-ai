@@ -61,6 +61,10 @@ class Stub:
         self.ingest_quota = False  # refuse to read, the allowance is used up
         self.ingest_delay = 0.5  # long enough to ask a question while it reads
         self.answer = QUIZ
+        self.chat_fails = None  # how to refuse or break the next questions
+        self.chat_skipped = []  # classes to report as left out of an answer
+        self.chat_delay = 0
+        self.facts_quota = False  # index classes, the day's facts are used up
 
     def paths(self, path):
         return [body for p, _, body in self.requests if p == path]
@@ -134,6 +138,9 @@ def stub_server(stub: Stub):
                     return self._send(429, {"detail": detail})
                 if stub.facts_busy:
                     return self._send(200, busy_facts)
+                if stub.facts_quota:
+                    spent = {"extraction": "deferred_install_quota", "summary": None}
+                    return self._send(200, spent)
                 return self._send(200, {"extraction": "extracted", "summary": summary})
 
             if self.path.startswith("/chat") and stub.chat_busy > 0:
@@ -150,6 +157,16 @@ def stub_server(stub: Stub):
                 if stub.chat_quota:
                     detail = {"code": "install_quota", "detail": "That is all for today."}
                     return self._send(429, {"detail": detail})
+                time.sleep(stub.chat_delay)
+                if stub.chat_fails == "too_old":
+                    return self._send(404, {"detail": "Not Found"})
+                if stub.chat_fails in ("rate_limited", "global_budget"):
+                    detail = {"code": stub.chat_fails, "detail": "Refused."}
+                    return self._send(429, {"detail": detail})
+                if stub.chat_fails == "generation_failed":
+                    event = {"type": "error", "code": "generation_failed"}
+                    stream = f"data: {json.dumps(event)}\n\n"
+                    return self._send(200, stream.encode(), "text/event-stream")
                 missing = [
                     {"course_id": c["course_id"], "canvas_host": c["canvas_host"]}
                     for c in body["courses"]
@@ -174,6 +191,8 @@ def stub_server(stub: Stub):
                     },
                     {"type": "token", "content": stub.answer},
                 ]
+                if stub.chat_skipped:
+                    events.insert(0, {"type": "skipped", "courses": stub.chat_skipped})
                 stream = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
                 return self._send(200, stream.encode(), "text/event-stream")
 
@@ -294,6 +313,14 @@ def focus_stays_in(page, dialog: str) -> bool:
     return True
 
 
+def needs_permission(dashboard) -> None:
+    row = dashboard.locator('tr[data-key="course_localhost_999"]')
+    row.locator('[data-action="read"]').click()
+    expect(row.locator(".grant")).to_be_visible(timeout=20000)
+    expect(row).not_to_contain_text("Not read yet")
+    check(True, "a class read without its file no longer says it is unread")
+
+
 def without_permission(context, admin, extension_id, stub, canvas, shots) -> None:
     dashboard = open_dashboard(context, extension_id)
     expect(dashboard.locator('#problems [data-code="signed_out"]')).to_be_visible()
@@ -356,7 +383,7 @@ def without_permission(context, admin, extension_id, stub, canvas, shots) -> Non
     stub.chat_busy = 1
     panel.fill("#syllabusai-text", "And again?")
     panel.press("#syllabusai-text", "Enter")
-    expect(panel.locator(".syllabusai-typing")).to_contain_text("busy right now")
+    expect(panel.locator(".syllabusai-typing")).to_contain_text(re.compile(r"in 1 second\."))
     expect(panel.locator(".syllabusai-typing")).to_have_count(0)
     check(stub.chat_busy == 0, "a busy question is retried by itself")
     stub.chat_busy = 3
@@ -381,8 +408,13 @@ def without_permission(context, admin, extension_id, stub, canvas, shots) -> Non
     expect(blocked.locator(".syllabusai-grant")).to_have_text("Allow files from 127.0.0.1")
     check(True, "a file behind an unallowed host offers to allow that host")
     shot(blocked, shots, "panel-allow")
+    blocked.close()
 
+    admin.evaluate("() => chrome.storage.local.remove('course_localhost_999')")
     dashboard.bring_to_front()
+    dashboard.reload()
+    dashboard.wait_for_selector("body[data-loaded]")
+    needs_permission(dashboard)
     dashboard.click("#read-all")
     dashboard.wait_for_selector("#progress[data-finished]", timeout=30000)
     outcomes = dashboard.locator("#progress [data-outcome]")
@@ -509,6 +541,13 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
     stub.chat_busy = 3
     dashboard.fill("#question", "Still busy?")
     dashboard.click("#ask button")
+    expect(dashboard.locator("#answer-countdown")).to_contain_text("Trying again in")
+    spoken = dashboard.locator("#answer-announce")
+    expect(spoken).to_contain_text("busy right now")
+    check(
+        dashboard.locator("#answer[aria-live]").count() == 0,
+        "the answer is not read out token by token, and the wait is announced once",
+    )
     expect(dashboard.locator("#ask-status")).to_contain_text("back in the box", timeout=10000)
     expect(dashboard.locator("#question")).to_have_value("Still busy?")
     check(True, "a busy question on the page is retried, then kept")
@@ -558,6 +597,8 @@ def with_permission(context, admin, extension_id, stub, canvas, shots) -> None:
         if word in stored or word in server
     ]
     check(not leaked, f"no grade data is stored or sent {leaked or ''}")
+
+    review(context, admin, dashboard, stub, canvas, shots)
 
 
 def what_if(dashboard, shots) -> None:
@@ -678,6 +719,263 @@ def pictures(dashboard, shots) -> None:
     dashboard.emulate_media(color_scheme="light")
 
 
+def record(admin, key: str):
+    return admin.evaluate("async (k) => (await chrome.storage.local.get(k))[k] || null", key)
+
+
+def put(admin, values: dict) -> None:
+    admin.evaluate("(values) => chrome.storage.local.set(values)", values)
+
+
+def drop_file(dashboard, zone: str, name: str) -> None:
+    data = dashboard.evaluate_handle(
+        """([name, bytes]) => {
+             const data = new DataTransfer();
+             data.items.add(new File([new Uint8Array(bytes)], name, { type: "application/pdf" }));
+             return data;
+           }""",
+        [name, list(mock_canvas.build_pdf("A dropped syllabus"))],
+    )
+    for event in ("dragover", "drop"):
+        dashboard.dispatch_event(zone, event, {"dataTransfer": data})
+
+
+def focused(page) -> str:
+    return page.evaluate("() => document.activeElement.dataset.focus || document.activeElement.id")
+
+
+def review(context, admin, dashboard, stub, canvas, shots) -> None:
+    """What a review of the page found, and the parts of it not exercised before."""
+    dashboard.bring_to_front()
+    first = "course_added.syllabusai_1"
+    manual = dashboard.locator(f'tr[data-key="{first}"]')
+
+    # A read date that is its own, and a rename that leaves it alone.
+    put(admin, {first: {**record(admin, first), "readAt": 1735732800000}})
+    dashboard.reload()
+    dashboard.wait_for_selector("body[data-loaded]")
+    manual.get_by_role("button", name="Rename: Night class").click()
+    dashboard.fill("#add-name", "Evening class")
+    dashboard.click("#add-save")
+    expect(dashboard.locator("#add-sheet")).to_be_hidden()
+    expect(manual).to_contain_text("Evening class")
+    expect(manual).to_contain_text("January 1")
+    check(record(admin, first)["courseName"] == "Evening class", "a rename is saved")
+    check(True, "row buttons name their class, and renaming does not count as reading")
+
+    drop_file(dashboard, "#addrow", "dropped.pdf")
+    expect(dashboard.locator("#add-sheet")).to_be_visible()
+    expect(dashboard.locator("#drop-text")).to_have_text("Chosen: dropped.pdf")
+    drop_file(dashboard, "#drop", "second.pdf")
+    expect(dashboard.locator("#drop-text")).to_have_text("Chosen: second.pdf")
+    dashboard.fill("#add-name", "Dropped class")
+    dashboard.click("#add-save")
+    expect(dashboard.locator("#add-sheet")).to_be_hidden()
+    expect(dashboard.locator("#classes")).to_contain_text("Dropped class")
+    check(True, "a file dropped on the row or the box is read")
+
+    # A read that outlasts its dialog leaves the next one alone.
+    stub.ingest_delay = 3
+    dashboard.click("#add-open")
+    dashboard.fill("#add-name", "Slow class")
+    dashboard.fill(".manual-text", "Slow syllabus.")
+    dashboard.click("#add-save")
+    expect(dashboard.locator("#add .manual-status")).to_contain_text("Reading")
+    dashboard.keyboard.press("Escape")
+    dashboard.click("#add-open")
+    dashboard.fill("#add-name", "Typed meanwhile")
+    slow = dashboard.locator("#classes tr", has_text="Slow class")
+    expect(slow).to_contain_text("Read today")
+    dashboard.wait_for_timeout(500)
+    expect(dashboard.locator("#add-sheet")).to_be_visible()
+    expect(dashboard.locator("#add-name")).to_have_value("Typed meanwhile")
+    expect(dashboard.locator("#add .manual-status")).to_have_text("")
+    check(True, "a read that outlasts its dialog leaves the next dialog alone")
+    dashboard.keyboard.press("Escape")
+
+    # Keyboard focus stays on the button through a read.
+    stub.ingest_delay = 1.5
+    read = dashboard.locator('tr[data-key="course_localhost_310"] [data-action="read"]')
+    read.focus()
+    dashboard.keyboard.press("Enter")
+    expect(read).to_have_attribute("aria-disabled", "true")
+    check(focused(dashboard) == "read:course_localhost_310", "focus stays while a class is read")
+    expect(read).not_to_have_attribute("aria-disabled", "true", timeout=20000)
+    check(focused(dashboard) == "read:course_localhost_310", "and after it")
+    stub.ingest_delay = 0
+
+    row = dashboard.locator('tr[data-key="course_localhost_310"]')
+    row.locator('[data-action="forget"]').click()
+    expect(row).to_contain_text("Not read yet")
+    check(record(admin, "course_localhost_310") is None, "a forgotten class is removed")
+    check(focused(dashboard).endswith("course_localhost_310"), "focus stays on its row")
+
+    # A course tab left open neither overwrites the page nor brings a class back.
+    panel = context.new_page()
+    panel.goto(f"{canvas}/courses/310")
+    panel.wait_for_selector("#syllabusai-fab")
+    put(admin, {"course_localhost_310": {
+        "courseName": "CSE 310", "origin": canvas, "syllabusText": "Read by the page.",
+        "assignments": [], "summary": None, "version": 2, "updatedAt": 1, "readAt": 1,
+    }})
+    panel.click("#syllabusai-fab")
+    panel.click('[data-tab="facts"]')
+    expect(panel.locator("#syllabusai-facts")).not_to_contain_text("Loading")
+    panel.wait_for_timeout(500)
+    kept = record(admin, "course_localhost_310")
+    check(kept["syllabusText"] == "Read by the page.", "the panel keeps what the page wrote")
+    admin.evaluate("() => chrome.storage.local.remove('course_localhost_310')")
+    panel.click('[data-tab="chat"]')
+    panel.click('[data-tab="facts"]')
+    panel.wait_for_timeout(1500)
+    check(record(admin, "course_localhost_310") is None, "a forgotten class stays gone")
+    panel.close()
+
+    dashboard.bring_to_front()
+    dashboard.reload()
+    dashboard.wait_for_selector("body[data-loaded]")
+    dashboard.locator('tr[data-key="course_localhost_101"] [data-action="whatif"]').click()
+    dashboard.fill("#target", "")
+    verdict = dashboard.locator("#whatif-sheet .what-if")
+    expect(verdict).to_contain_text("Type the grade you want")
+    expect(dashboard.locator("#whatif-sheet")).to_contain_text("counts as the final score")
+    dashboard.fill("#target", "A")
+    expect(verdict).to_contain_text("Type the grade you want")
+    view(dashboard, shots, "page-whatif-no-target")
+    check(True, "an empty target asks for one")
+    dashboard.keyboard.press("Escape")
+
+    # A tab coming back after a while loads again and keeps what is on screen.
+    dashboard.fill("#question", "Half typed")
+    dashboard.click("#week-next")
+    title = dashboard.locator("#week-title").inner_text()
+    dashboard.focus("#question")
+    asked = []
+    dashboard.on("request", lambda r: asked.append(r.url) if "/api/v1/courses?" in r.url else None)
+    visible = "() => document.dispatchEvent(new Event('visibilitychange'))"
+    dashboard.evaluate(visible)
+    dashboard.wait_for_timeout(500)
+    check(not asked, "a fresh page is not loaded again")
+    dashboard.evaluate("() => { const real = Date.now; Date.now = () => real() + 600000; }")
+    dashboard.evaluate(visible)
+    deadline = time.monotonic() + 10
+    while not asked and time.monotonic() < deadline:
+        dashboard.wait_for_timeout(100)
+    dashboard.wait_for_timeout(1500)
+    check(
+        bool(asked)
+        and dashboard.locator("#question").input_value() == "Half typed"
+        and dashboard.locator("#week-title").inner_text() == title
+        and focused(dashboard) == "question",
+        "a stale page loads again and keeps the text, the week and the focus",
+    )
+    dashboard.click("#week-now")
+
+    stub.chat_busy = 0
+    stub.chat_skipped = [{"course_name": "Lost class"}]
+    many = {
+        f"course_added.syllabusai_{n}": {
+            "courseName": f"Extra {n}", "manual": True, "syllabusText": "x", "updatedAt": n,
+            "summary": {"grading": [], "key_dates": [
+                {
+                    "title": f"Reading {n}",
+                    "date": (date.today() + timedelta(days=20 + n % 30)).isoformat(),
+                }
+            ]},
+        }
+        for n in range(50, 66)
+    }
+    put(admin, many)
+    dashboard.reload()
+    dashboard.wait_for_selector("body[data-loaded]")
+    more = dashboard.get_by_role("button", name=re.compile(r"Show \d+ more dates?"))
+    more.click()
+    expect(dashboard.get_by_role("button", name="Show fewer dates")).to_be_focused()
+    check(True, "show more dates opens the rest")
+    dashboard.fill("#question", "What is due?")
+    dashboard.click("#ask button")
+    notes = dashboard.locator("#skipped")
+    expect(notes).to_contain_text("asks 15 classes at a time. Left out:")
+    expect(notes).to_contain_text("Not included in this answer: Lost class.")
+    check(True, "classes left out of an answer are named")
+    expect(dashboard.locator("#ask-send")).to_be_enabled()
+    view(dashboard, shots, "page-answer-left-out")
+    dashboard.keyboard.press("Escape")
+    dashboard.click("#answer-open")
+    expect(dashboard.locator("#answer-sheet")).to_be_visible()
+    check(True, "show the answer opens it again")
+    dashboard.keyboard.press("Escape")
+    stub.chat_skipped = []
+    admin.evaluate("(keys) => chrome.storage.local.remove(keys)", list(many))
+
+    def refused(title: str, what: str) -> None:
+        dashboard.fill("#question", "A question")
+        dashboard.click("#ask button")
+        expect(dashboard.locator("#answer-state")).to_contain_text(title, timeout=20000)
+        expect(dashboard.locator("#question")).to_have_value("A question")
+        expect(dashboard.locator("#ask-send")).to_be_enabled()
+        view(dashboard, shots, f"page-answer-{what}")
+        dashboard.keyboard.press("Escape")
+        check(True, f"the {what} refusal is explained and the question kept")
+
+    for fails, title in (
+        ("too_old", "cannot answer across classes yet"),
+        ("rate_limited", "Too many questions at once"),
+        ("global_budget", "limit for the day"),
+        ("generation_failed", "could not be written"),
+    ):
+        stub.chat_fails = fails
+        refused(title, "server_too_old" if fails == "too_old" else fails)
+    stub.chat_fails = None
+
+    backend = record(admin, "backendUrl")
+    put(admin, {"backendUrl": "http://localhost:9"})
+    refused("cannot be reached", "offline")
+    put(admin, {"backendUrl": backend})
+
+    # What is typed while a question is out is not lost when it fails.
+    stub.chat_fails, stub.chat_delay = "generation_failed", 1
+    dashboard.fill("#question", "The first?")
+    dashboard.click("#ask button")
+    dashboard.keyboard.press("Escape")
+    dashboard.fill("#question", "The next?")
+    expect(dashboard.locator("#question")).to_have_value("The first? The next?")
+    check(True, "a failed question does not overwrite what was typed since")
+
+    # The worker is stopped in the middle of an answer.
+    stub.chat_fails, stub.chat_delay = None, 4
+    dashboard.fill("#question", "A question")
+    dashboard.click("#ask button")
+    dashboard.wait_for_timeout(1500)
+    devtools = context.new_cdp_session(dashboard)
+    devtools.send("ServiceWorker.enable")
+    devtools.send("ServiceWorker.stopAllWorkers")
+    expect(dashboard.locator("#answer-state")).to_contain_text("cut off")
+    check(True, "an answer cut off is said, and can be asked again")
+    dashboard.keyboard.press("Escape")
+    devtools.detach()
+    stub.chat_delay = 0
+
+    # The day's dates and grading are used up: carry on for questions only.
+    admin.evaluate(
+        """() => chrome.storage.local.remove(
+             ["course_localhost_101", "course_localhost_310", "course_localhost_999"])"""
+    )
+    dashboard.reload()
+    dashboard.wait_for_selector("body[data-loaded]")
+    stub.facts_quota = True
+    dashboard.click("#read-all")
+    expect(dashboard.locator("#run-end")).to_contain_text("used up", timeout=30000)
+    before = dashboard.locator("#progress li").count()
+    dashboard.click("#read-on")
+    dashboard.wait_for_selector("#progress[data-finished]", timeout=30000)
+    expect(dashboard.locator("#run-end")).to_have_text("Finished.")
+    check(before >= 1, "reading can carry on for questions only")
+    check(focused(dashboard) == "run-end", "focus moves to what happened when Cancel goes")
+    shot(dashboard, shots, "page-questions-only")
+    stub.facts_quota = False
+
+
 def states(context, admin, extension_id, stub, canvas, shots) -> None:
     """The states a student meets before and around the good one."""
     admin.evaluate("() => chrome.storage.local.remove('canvasOrigins')")
@@ -730,7 +1028,7 @@ def states(context, admin, extension_id, stub, canvas, shots) -> None:
 
     for _ in range(12):
         page.click("#week-prev")
-    expect(page.locator("#week-sum")).to_contain_text("Nothing left to do this week.")
+    expect(page.locator("#week-sum")).to_contain_text("Nothing left to do that week.")
     expect(page.locator("#spread .week.this .nothing")).to_have_count(7)
     check(True, "an empty week says nothing is due")
     shot(page, shots, "page-empty-week")

@@ -57,9 +57,11 @@
 
   // --- What if -------------------------------------------------------------
 
+  const TYPED_NOTE = "A score you type counts as the final score for that whole category.";
+
   const SOURCE_NOTES = {
     canvas: "Scores and weights came from Canvas. Change any score to try a what if. Canvas keeps the official grade.",
-    "canvas-points": "This class grades on points, so each group is shown as its share of the points so far.",
+    "canvas-points": "This class grades on points, so each group is shown as its share of all the points posted.",
     syllabus: "These weights came from the syllabus. Fill in what you have scored.",
   };
 
@@ -95,7 +97,7 @@
         const typed = saved.scores.get(course.grades.rows[index].name);
         return typed === undefined ? row : { ...row, earned: number(typed), fromCanvas: false };
       });
-      const answer = state.page.whatIf(edited, number(saved.target) ?? 0, course.official);
+      const answer = state.page.whatIf(edited, number(saved.target), course.official);
       const standing = answer.standing === null ? "nothing graded yet" : model.percent(answer.standing);
       const changed = saved.scores.size > 0 ? " This is a what if, not your Canvas grade." : "";
       result.textContent = "";
@@ -164,7 +166,7 @@
           "div",
           { class: "calc" },
           official,
-          el("p", { class: "calc-note" }, SOURCE_NOTES[course.grades.source] || ""),
+          el("p", { class: "calc-note" }, `${SOURCE_NOTES[course.grades.source] || ""} ${TYPED_NOTE}`),
           scaled,
           ...list,
           el("div", { class: "calc-row target" }, el("label", { for: "target" }, "Grade you want"), target),
@@ -241,11 +243,17 @@
     let countdown = null;
     const left = [];
 
+    // Said once, from inside the dialog: the page behind it is inert.
+    const announce = (text) => {
+      ($("answer-sheet").open ? $("answer-announce") : $("announce")).textContent = text;
+    };
     const say = (text) => {
       clearInterval(countdown);
+      $("answer-countdown").textContent = "";
       note.textContent = text;
       note.className = "";
     };
+    $("answer-announce").textContent = "";
 
     input.value = "";
     status.textContent = "";
@@ -273,7 +281,7 @@
       if (message.type === "limited") leftOut(message.courses, "SyllabusAI asks 15 classes at a time. Left out:");
       if (message.type === "skipped") leftOut(message.courses, "Not included in this answer:");
       if (message.type === "token") {
-        if (note.textContent) say("");
+        if (note.textContent || $("answer-countdown").textContent) say("");
         answer += message.content;
         box.replaceChildren(globalThis.SyllabusAI.markdown.render(document, answer));
       }
@@ -288,11 +296,13 @@
         answer = "";
         box.textContent = "";
         let seconds = message.seconds;
+        const line = () => `SyllabusAI is busy right now. Trying again in ${model.plural(Math.max(0, seconds), "second")}.`;
+        say("");
+        announce(line());
         const tick = () => {
-          note.textContent = `SyllabusAI is busy right now. Trying again in ${model.plural(Math.max(0, seconds), "second")}.`;
+          $("answer-countdown").textContent = line();
           seconds -= 1;
         };
-        say("");
         tick();
         countdown = setInterval(tick, 1000);
       }
@@ -302,8 +312,9 @@
         say("");
         note.className = "ask-error";
         note.append(el("b", null, problem.title), ` ${problem.text}`);
-        // Nothing typed is lost: it goes back in the box.
-        input.value = question;
+        // Nothing typed is lost: the question goes back, ahead of anything
+        // typed since.
+        input.value = [question, input.value.trim()].filter(Boolean).join(" ");
         status.textContent = `${problem.title}. ${problem.text}`;
         box.textContent = "";
         $("sources-table").hidden = true;
@@ -318,7 +329,7 @@
     }
     if (!failed) {
       say("");
-      $("announce").textContent = "The answer is ready.";
+      announce("The answer is ready.");
     }
     box.removeAttribute("aria-busy");
     $("ask-send").disabled = false;
@@ -327,7 +338,10 @@
 
   // --- A class added by hand -------------------------------------------------
 
-  let editing = null; // { key, name } once the class exists
+  // One for each time the dialog is opened. A read can outlast the dialog, so
+  // each save keeps its own and touches the dialog only while it is still open
+  // for that class. key is null until the class exists.
+  let editing = null;
   let chosen = null;
 
   function choose(file) {
@@ -336,13 +350,15 @@
   }
 
   const addStatus = () => document.querySelector("#add .manual-status");
+  const stillShown = (session) => editing === session && $("add-sheet").open;
 
   function openAdd(state, key = null, intent = "name", file = null) {
     const course = key && state.data.classes.find((c) => c.key === key);
-    editing = course ? { key, name: course.name } : null;
+    editing = course ? { key, name: course.name } : { key: null, name: "" };
     $("add").reset();
     choose(file);
     addStatus().textContent = "";
+    $("add-save").disabled = false;
     $("confirm").hidden = true;
     $("add-title").textContent = course ? `Change ${course.name}` : "Add a class that is not in Canvas";
     $("add-name").value = course ? course.name : "";
@@ -361,8 +377,10 @@
   }
 
   async function save(state, actions) {
+    const session = editing;
     const name = $("add-name").value.trim();
     const text = document.querySelector("#add .manual-text").value.trim();
+    const file = chosen;
     const status = addStatus();
     if (!name) {
       status.textContent = "Give the class a name first.";
@@ -372,32 +390,37 @@
     $("add-save").disabled = true;
     try {
       // The class is made once. A failed read can be tried again in place.
-      if (!editing) {
-        const made = await state.page.addClass(name);
-        editing = { key: made.key, name };
-      } else if (name !== editing.name) {
-        await state.page.renameClass(editing.key, name);
-        editing.name = name;
+      if (!session.key) {
+        session.key = (await state.page.addClass(name)).key;
+      } else if (name !== session.name) {
+        await state.page.renameClass(session.key, name);
       }
+      session.name = name;
       let result = null;
-      if (chosen || text) {
-        status.textContent = "Reading. This can take a moment.";
-        result = await state.page.ingestManual(editing.key, chosen ? { file: chosen } : { text });
+      if (file || text) {
+        if (stillShown(session)) status.textContent = "Reading. This can take a moment.";
+        result = await state.page.ingestManual(session.key, file ? { file } : { text });
       }
       await actions.refresh();
-      if (!result || result.outcome.startsWith("read")) {
-        if (result && result.outcome !== "read") state.notes.set(editing.key, { text: describe(result) });
-        else state.notes.delete(editing.key);
-        actions.redraw();
+      const worked = !result || result.outcome.startsWith("read");
+      // Removed from another tab while it was read: there is nothing to show.
+      if (result && result.outcome === "removed") {
+        if (stillShown(session)) $("add-sheet").close();
+        return;
+      }
+      if (result && result.outcome !== "read") state.notes.set(session.key, { text: describe(result) });
+      else state.notes.delete(session.key);
+      actions.redraw();
+      if (worked) {
         $("announce").textContent = `${name} is saved.`;
-        $("add-sheet").close();
-      } else {
+        if (stillShown(session)) $("add-sheet").close();
+      } else if (stillShown(session)) {
         status.textContent = describe(result);
       }
     } catch (err) {
-      status.textContent = `${sentence(err.message)} Try again.`;
+      if (stillShown(session)) status.textContent = `${sentence(err.message)} Try again.`;
     } finally {
-      $("add-save").disabled = false;
+      if (editing === session) $("add-save").disabled = false;
     }
   }
 
@@ -439,10 +462,11 @@
       $("add-name").focus();
     });
     $("remove-yes").addEventListener("click", async () => {
-      await state.page.removeClass(editing.key);
-      $("announce").textContent = `${editing.name} was removed.`;
+      const session = editing;
+      await state.page.removeClass(session.key);
+      $("announce").textContent = `${session.name} was removed.`;
       await actions.refresh();
-      $("add-sheet").close();
+      if (stillShown(session)) $("add-sheet").close();
     });
     $("answer-open").addEventListener("click", () => {
       open($("answer-sheet"), $("answer-sheet").querySelector(".close"));

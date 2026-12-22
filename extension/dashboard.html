@@ -60,7 +60,7 @@
         <button class="btn" type="button" id="cancel" hidden>Cancel</button>
       </div>
       <ul id="progress" aria-live="polite"></ul>
-      <p id="run-end" role="status"></p>
+      <p id="run-end" role="status" tabindex="-1"></p>
       <button class="btn" type="button" id="read-on" hidden>Keep reading for questions only</button>
     </section>
     <p id="facts-status" role="status"></p>
@@ -104,7 +104,9 @@
       <p class="eyebrow" id="answer-eyebrow">Your question</p>
       <h2 id="answer-title"></h2>
       <p id="answer-state" role="status"></p>
-      <div id="answer" aria-live="polite"></div>
+      <p id="answer-countdown" aria-hidden="true"></p>
+      <p id="answer-announce" class="vh" role="status"></p>
+      <div id="answer"></div>
       <p id="skipped" class="fine" role="status"></p>
       <table id="sources-table" hidden>
         <caption>Where this came from</caption>

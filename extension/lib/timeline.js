@@ -108,14 +108,13 @@
     const past = instant.getTime() < now.getTime();
 
     if (submission) {
-      if (submission.excused) return "done";
+      // Neither is something the student handed in, so neither says so.
+      if (submission.excused) return "excused";
       if (submission.missing) return "missing";
-      if (
-        submission.submitted_at ||
-        ["submitted", "graded", "pending_review"].includes(submission.workflow_state)
-      ) {
+      if (submission.submitted_at || ["submitted", "pending_review"].includes(submission.workflow_state)) {
         return submission.late ? "late" : "done";
       }
+      if (submission.workflow_state === "graded") return "graded";
       const types = assignment.submission_types || [];
       if (past && types.length > 0 && types.every((t) => NOTHING_TO_SUBMIT.has(t))) return "info";
       return "due";

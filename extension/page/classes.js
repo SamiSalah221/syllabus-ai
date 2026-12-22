@@ -20,6 +20,7 @@
       case "signed_out": return "You are signed out of Canvas. Sign in to Canvas, then try again.";
       case "quota": return `${sentence(result.message)} It resets ${model.when(result.resetsAt)}.`;
       case "not_started": return "Not started.";
+      case "removed": return "This class was removed while it was being read, so nothing was saved.";
       case "rate_limited": return "Too many requests at once. Wait a minute, then try again.";
       default:
         if (result.code === "offline") return "SyllabusAI cannot be reached. Check your connection, then try again.";
@@ -50,16 +51,18 @@
     );
   }
 
-  const link = (text, key, name, onClick, extra = "") =>
+  // label names the class, so a screen reader hears which row the button is in.
+  const link = (text, key, name, onClick, label) =>
     button(text, onClick, {
-      class: `linkbtn${extra}`,
+      class: "linkbtn",
       "data-focus": `${name}:${key}`,
       "data-action": name,
+      "aria-label": `${text}: ${label}`,
     });
 
   function syllabusState(course) {
     if (!course.read) return course.manual ? "No syllabus added yet" : "Not read yet";
-    const read = course.updatedAt ? `Read ${model.when(course.updatedAt)}` : "Read";
+    const read = course.readAt ? `Read ${model.when(course.readAt)}` : "Read";
     if (course.factsPending) return `${read}. Dates and grading are on their way.`;
     if ((course.extraction || "").startsWith("deferred")) return `${read}. Dates and grading fill in later.`;
     if (course.missingFileOrigin) return `${read} without its attached file.`;
@@ -95,21 +98,25 @@
       acts.append(permissionButton(state.page, origin, () => actions.read(course.key, false), `allow:${course.key}`));
     }
     if (course.grades.rows.length > 0) {
-      acts.append(link("What if", course.key, "whatif", () => actions.whatIf(course.key)));
+      acts.append(link("What if", course.key, "whatif", () => actions.whatIf(course.key), label));
     }
     if (course.manual) {
       acts.append(
-        link(course.read ? "Replace the file" : "Add its syllabus", course.key, "replace", () => actions.edit(course.key, "file")),
-        link("Rename", course.key, "rename", () => actions.edit(course.key, "name")),
-        link("Remove", course.key, "remove", () => actions.edit(course.key, "remove"))
+        link(course.read ? "Replace the file" : "Add its syllabus", course.key, "replace", () => actions.edit(course.key, "file"), label),
+        link("Rename", course.key, "rename", () => actions.edit(course.key, "name"), label),
+        link("Remove", course.key, "remove", () => actions.edit(course.key, "remove"), label)
       );
     } else {
       if (course.active) {
-        const read = link(course.read ? "Read again" : "Read", course.key, "read", () => actions.read(course.key, course.read));
-        read.disabled = state.reading.has(course.key) || Boolean(state.run);
+        // aria-disabled rather than disabled, so the button can keep the focus.
+        const busy = state.reading.has(course.key) || Boolean(state.run);
+        const read = link(course.read ? "Read again" : "Read", course.key, "read", () => {
+          if (read.getAttribute("aria-disabled") !== "true") actions.read(course.key, course.read);
+        }, label);
+        if (busy) read.setAttribute("aria-disabled", "true");
         acts.append(read);
       }
-      if (course.read) acts.append(link("Forget", course.key, "forget", () => actions.forget(course.key)));
+      if (course.read) acts.append(link("Forget", course.key, "forget", () => actions.forget(course.key), label));
     }
 
     return el(
@@ -135,8 +142,19 @@
   function renderTable(state, actions) {
     const courses = state.shown;
     const rows = $("class-rows");
+    const active = document.activeElement;
+    const held = rows.contains(active)
+      ? { focus: active.dataset.focus, key: active.closest("tr").dataset.key }
+      : null;
     rows.textContent = "";
     rows.append(...courses.map((course) => row(state, course, actions)));
+    if (held) {
+      // The same button, or another on the same row when that one has gone.
+      const again =
+        rows.querySelector(`[data-focus="${CSS.escape(held.focus || "")}"]`) ||
+        rows.querySelector(`tr[data-key="${CSS.escape(held.key)}"] button`);
+      if (again) again.focus();
+    }
     $("class-table").hidden = courses.length === 0;
 
     const read = courses.filter((c) => c.read).length;
@@ -213,7 +231,7 @@
             const course = state.data.classes.find((c) => c.key === event.key);
             if (course && /^(read|partial)/.test(event.outcome)) {
               course.read = true;
-              course.updatedAt = Date.now();
+              course.readAt = Date.now();
               course.factsPending = event.outcome === "read_facts_pending";
               renderTable(state, actions);
             }
@@ -233,15 +251,18 @@
     };
     $("run-end").textContent = ends[run.stoppedBy]
       ? ends[run.stoppedBy]()
-      : run.results.length === 0
+      : run.results.length === 0 && !(run.facts && run.facts.length)
         ? "Every class has already been read."
         : "Finished.";
     $("read-on").hidden = !(run.stoppedBy === "quota" && !continueWithoutDates);
+    const onCancel = document.activeElement === $("cancel");
     $("cancel").hidden = true;
     state.run = null;
     // The strip is settled at once, without waiting for Canvas to answer again.
     renderReadbar(state);
     renderTable(state, actions);
+    // Cancel is gone, so the focus moves to what happened.
+    if (onCancel) $("run-end").focus();
     await actions.refresh();
     list.dataset.finished = "true";
   }

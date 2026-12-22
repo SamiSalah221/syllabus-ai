@@ -39,24 +39,40 @@
     return kept.concat(droppable.slice(from, to));
   }
 
-  // One Canvas assignment group turned into what the panel needs, counting only
-  // work that has actually been marked. Treating an ungraded assignment as a
-  // zero would tell a student in week three that they are failing.
+  // Work that never counts toward the grade, so it is neither done nor left.
+  function counts(a) {
+    const types = a.submission_types || [];
+    return (
+      Number(a.points_possible) > 0 &&
+      !(a.submission && a.submission.excused) &&
+      !a.omit_from_final_grade &&
+      a.published !== false &&
+      !(types.length > 0 && types.every((t) => t === "not_graded"))
+    );
+  }
+
+  // One Canvas assignment group turned into what the panel needs. The score
+  // counts only work that has been marked: treating an ungraded assignment as a
+  // zero would tell a student in week three that they are failing. share is how
+  // much of the group is marked, by points, so the rest is still to play for.
   function summariseGroup(group) {
-    const assignments = group.assignments || [];
+    const assignments = (group.assignments || []).filter(counts);
     const scored = [];
+    let all = 0;
 
     assignments.forEach((a) => {
       const submission = a.submission;
       const points = Number(a.points_possible);
+      all += points;
       if (!submission || submission.score === null || submission.score === undefined) return;
-      if (!points) return;
       scored.push({ id: a.id, earned: Number(submission.score), possible: points });
     });
 
     const counted = applyDropRules(scored, group.rules);
     const earned = counted.reduce((sum, s) => sum + s.earned, 0);
     const possible = counted.reduce((sum, s) => sum + s.possible, 0);
+    const marked = scored.reduce((sum, s) => sum + s.possible, 0);
+    const rules = group.rules || {};
 
     return {
       name: group.name,
@@ -65,7 +81,10 @@
       graded: counted.length,
       total: assignments.length,
       dropped: scored.length - counted.length,
+      share: possible > 0 ? marked / all : 0,
+      drops: Boolean(Number(rules.drop_lowest) || Number(rules.drop_highest)),
       points: { earned, possible },
+      allPoints: all,
     };
   }
 
@@ -102,32 +121,43 @@
   const addsUp = (rows) => Math.abs(listedShare(rows) - 100) <= ROUNDING;
 
   // Everything below apart from that assumes the rows add up to 100.
+  const isScored = (r) => r.earnedPercent !== null && r.earnedPercent !== undefined;
+
+  // How much of a row is settled. A score the student typed is where the whole
+  // category ends.
+  const shareOf = (r) => (!isScored(r) ? 0 : r.fromCanvas === false ? 1 : (r.share ?? 1));
+
+  // What a row counts for in the standing: its full weight, or, on points, only
+  // the points that have been graded.
+  const basisOf = (r) => (r.fromCanvas === false ? r.weight : (r.basis ?? r.weight));
+
   function currentGrade(rows) {
-    const graded = rows.filter((r) => r.earnedPercent !== null && r.earnedPercent !== undefined);
-    const weight = graded.reduce((sum, r) => sum + r.weight, 0);
+    const graded = rows.filter(isScored);
+    const weight = graded.reduce((sum, r) => sum + basisOf(r), 0);
     if (weight <= 0) return null;
-    return graded.reduce((sum, r) => sum + r.earnedPercent * r.weight, 0) / weight;
+    return graded.reduce((sum, r) => sum + r.earnedPercent * basisOf(r), 0) / weight;
   }
 
   function pointsLockedIn(rows) {
     return rows
-      .filter((r) => r.earnedPercent !== null && r.earnedPercent !== undefined)
-      .reduce((sum, r) => sum + (r.earnedPercent * r.weight) / 100, 0);
+      .filter(isScored)
+      .reduce((sum, r) => sum + (r.earnedPercent * r.weight * shareOf(r)) / 100, 0);
   }
 
   function remainingWeight(rows) {
-    return rows
-      .filter((r) => r.earnedPercent === null || r.earnedPercent === undefined)
-      .reduce((sum, r) => sum + r.weight, 0);
+    return rows.reduce((sum, r) => sum + r.weight * (1 - shareOf(r)), 0);
   }
 
   function neededScore(rows, target) {
     const remaining = remainingWeight(rows);
-    if (!addsUp(rows) || remaining <= 0) return null;
+    if (!addsUp(rows) || remaining <= 1e-9) return null;
     return ((target - pointsLockedIn(rows)) * 100) / remaining;
   }
 
   function verdictFor(rows, target) {
+    if (target === null || target === undefined || Number.isNaN(target)) {
+      return "Type the grade you want, as a number.";
+    }
     if (rows.length > 0 && !addsUp(rows)) {
       const share = Math.round(listedShare(rows) * 10) / 10;
       return share < 100
@@ -135,27 +165,38 @@
         : `The syllabus lists ${share} percent in total, which may include extra credit, so the score you need cannot be worked out.`;
     }
     const required = neededScore(rows, target);
-    if (required === null) return "Everything is graded, so this is your final result.";
-    if (required <= 0) return "Already secured, even with a zero on everything left.";
-    if (required > 100) return "Not reachable with the remaining work alone.";
-    return `You need ${required.toFixed(1)} percent on average across what is left.`;
+    if (required === null) {
+      // Canvas only knows the work posted so far, so this cannot be called final.
+      return rows.some((r) => r.share !== undefined)
+        ? "Nothing posted in Canvas is left to score. Work added later would change this."
+        : "Everything is graded, so this is your final result.";
+    }
+    const estimate = rows.some((r) => r.drops && shareOf(r) < 1)
+      ? " This is an estimate, because some scores get dropped."
+      : "";
+    if (required <= 0) return `Already secured, even with a zero on everything left.${estimate}`;
+    if (required > 100) return `Not reachable with the remaining work alone.${estimate}`;
+    return `You need ${required.toFixed(1)} percent on average across what is left.${estimate}`;
   }
 
   const round1 = (value) => Math.round(value * 10) / 10;
 
   // The rows a calculator shows, from the best source there is: Canvas weights,
   // then Canvas points, then the grading table read out of the syllabus. Takes
-  // the assignment groups exactly as Canvas returns them.
-  function gradeRows(groups, syllabusGrading) {
+  // the assignment groups exactly as Canvas returns them. weighted is the
+  // course's own setting: when it is false, group weights mean nothing.
+  function gradeRows(groups, syllabusGrading, { weighted } = {}) {
     const summaries = (groups || []).map(summariseGroup);
     const fromCanvas = (g) => ({
       earned: g.earnedPercent === null ? null : round1(g.earnedPercent),
       fromCanvas: g.earnedPercent !== null,
       graded: g.graded,
       total: g.total,
+      share: g.share,
+      drops: g.drops,
     });
 
-    const normalised = normaliseRows(summaries);
+    const normalised = normaliseRows(weighted === false ? [] : summaries);
     if (normalised.rows.length > 0) {
       return {
         source: "canvas",
@@ -171,17 +212,20 @@
     }
 
     // Points based course: no category weights to work with, so treat every
-    // group as its share of the total points available.
-    const totalPossible = summaries.reduce((sum, g) => sum + g.points.possible, 0);
-    if (totalPossible > 0) {
+    // group as its share of all the points posted. With nothing marked yet, a
+    // syllabus grading table says more than that does.
+    const totalPossible = summaries.reduce((sum, g) => sum + g.allPoints, 0);
+    const anyMarked = summaries.some((g) => g.points.possible > 0);
+    if (totalPossible > 0 && (anyMarked || !(syllabusGrading || []).length)) {
       return {
         source: "canvas-points",
         weightsScaled: null,
         rows: summaries
-          .filter((g) => g.points.possible > 0)
+          .filter((g) => g.allPoints > 0)
           .map((g) => ({
             name: g.name,
-            weight: round1((g.points.possible / totalPossible) * 100),
+            weight: (g.allPoints / totalPossible) * 100,
+            basis: (g.points.possible / totalPossible) * 100,
             ...fromCanvas(g),
           })),
       };
@@ -207,7 +251,7 @@
       standing: official && !edited ? official.score : computed,
       lockedIn: pointsLockedIn(forMaths),
       remaining: remainingWeight(forMaths),
-      needed: neededScore(forMaths, target),
+      needed: target === null ? null : neededScore(forMaths, target),
       verdict: verdictFor(forMaths, target),
     };
   }

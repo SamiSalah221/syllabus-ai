@@ -93,12 +93,17 @@
           host: parsed.host,
           courseId: parsed.courseId,
           origin: manual ? null : entry.origin || `https://${parsed.host}`,
-          name: isBadName(entry.courseName) && !manual ? `Course ${parsed.courseId}` : entry.courseName,
+          // Never missing: the list is sorted and labeled by it.
+          name: manual
+            ? entry.courseName || "Added class"
+            : isBadName(entry.courseName) ? `Course ${parsed.courseId}` : entry.courseName,
           manual,
           read: !!entry.syllabusText,
           extraction: entry.extraction || null,
           missingFileOrigin: entry.missingFileOrigin || null,
           updatedAt: entry.updatedAt || 0,
+          // Records from before readAt existed only have updatedAt.
+          readAt: entry.syllabusText ? entry.readAt || entry.updatedAt || 0 : 0,
           entry,
         };
       });
@@ -106,8 +111,9 @@
 
   // Saved classes plus the ones Canvas says are active now, so a class that has
   // never been opened still shows.
-  // current says whether the class belongs to this term. A saved class whose
-  // Canvas could not be asked counts as current, so signing out hides nothing.
+  // current says whether the class belongs to this term. When its Canvas cannot
+  // be asked, what was last known stands, and a class never checked counts as
+  // current, so signing out hides nothing.
   function mergeWithActive(saved, activeByOrigin, now = new Date()) {
     const byKey = new Map(
       saved.map((c) => [
@@ -115,7 +121,7 @@
         {
           ...c,
           active: false,
-          current: c.manual || !(c.origin in activeByOrigin),
+          current: c.manual || (!(c.origin in activeByOrigin) && c.entry.current !== false),
           code: "",
           term: "",
           official: null,
@@ -136,6 +142,7 @@
           extraction: null,
           missingFileOrigin: null,
           updatedAt: 0,
+          readAt: 0,
           entry: {},
         };
         byKey.set(key, {
@@ -145,6 +152,7 @@
           code: course.code,
           term: course.term,
           official: course.official,
+          weighted: course.weighted,
           active: true,
           current: isCurrentCourse(course, now),
         });
@@ -176,8 +184,21 @@
   }
 
   // storage is chrome.storage.local in its promise form.
+  //
+  // Every write reads the stored record again and merges only what changed, and
+  // only create() and addManual() may make a record. So a request that finishes
+  // late cannot bring back a class the student removed or forgot, and a tab left
+  // open cannot put old text back.
   function createStore(storage, now = Date.now) {
     const all = () => storage.get(null);
+
+    // One write at a time, so two of them cannot merge into the same old copy.
+    let queue = Promise.resolve();
+    function inTurn(work) {
+      const done = queue.then(work);
+      queue = done.catch(() => {});
+      return done;
+    }
 
     async function prune() {
       const stale = pruneKeys(await all());
@@ -189,12 +210,26 @@
       return (await storage.get([key]))[key] || null;
     }
 
-    async function save(key, patch) {
-      const entry = { ...(await get(key)), ...patch, updatedAt: now() };
-      await storage.set({ [key]: entry });
-      await prune();
-      return entry;
-    }
+    const write = (key, patch, { create = false, touch = true } = {}) =>
+      inTurn(async () => {
+        const old = await get(key);
+        if (!old && !create) return null;
+        const entry = { ...old, ...patch };
+        if (touch) {
+          // Keep the day it was read, which updatedAt is about to stop saying.
+          if (old && old.syllabusText && !entry.readAt) entry.readAt = old.updatedAt;
+          entry.updatedAt = now();
+        }
+        await storage.set({ [key]: entry });
+        await prune();
+        return entry;
+      });
+
+    // update and note give back null when the class is gone. note is for facts
+    // about a class that should not move it up the list.
+    const update = (key, patch) => write(key, patch);
+    const note = (key, patch) => write(key, patch, { touch: false });
+    const create = (key, patch) => write(key, patch, { create: true });
 
     async function addManual(name) {
       const clean = String(name || "").trim();
@@ -223,24 +258,26 @@
       const clean = String(name || "").trim();
       if (!clean) throw new Error("Give the class a name first.");
       await manualEntry(key);
-      return save(key, { courseName: clean });
+      return update(key, { courseName: clean });
     }
 
     async function remove(key) {
       await manualEntry(key);
-      await storage.remove([key]);
+      await inTurn(() => storage.remove([key]));
     }
 
     // Drops what was read. A Canvas class that is still active shows again as
     // unread.
     async function forget(key) {
-      if (parseKey(key)) await storage.remove([key]);
+      if (parseKey(key)) await inTurn(() => storage.remove([key]));
     }
 
     return {
       all,
       get,
-      save,
+      update,
+      note,
+      create,
       prune,
       addManual,
       rename,

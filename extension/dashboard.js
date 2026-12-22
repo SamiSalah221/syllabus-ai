@@ -22,7 +22,6 @@
     loadedAt: 0,
     blank: false,
     allLater: false,
-    withSyllabus: 0,
     run: null,
     asking: false,
     notes: new Map(), // key -> { text, origin }: what happened to a class
@@ -118,10 +117,10 @@
     const data = await state.page.load({ includeOlder });
     state.colors = await assignColors(data.classes);
     state.labels = model.labelsFor(data.classes);
+    if (state.data) state.offset = model.keptOffset(state.offset, state.data.timeline.today, data.timeline.today);
     state.data = data;
     state.shown = data.classes.filter((c) => c.current || includeOlder);
     state.loadedAt = Date.now();
-    state.withSyllabus = state.shown.filter((c) => c.summary).length;
     state.blank = !state.shown.some((c) => c.read) && data.timeline.items.length === 0;
     redraw();
   }
@@ -185,9 +184,10 @@
     }
     state.reading.delete(key);
     if (result.outcome === "read") state.notes.delete(key);
-    else state.notes.set(key, { text: classes.describe(result), origin: result.origin });
+    else if (result.outcome !== "removed") state.notes.set(key, { text: classes.describe(result), origin: result.origin });
+    else state.notes.delete(key);
     $("announce").textContent = `${dom.labelOf(state, key)}: ${classes.describe(result)}`;
-    if (result.outcome.startsWith("read") || result.outcome === "partial") await refresh();
+    if (/^(read|partial|needs_permission|removed)/.test(result.outcome)) await refresh();
     else redraw();
     if (result.outcome === "read_facts_pending") catchUp();
   }
@@ -196,6 +196,11 @@
     await state.page.forgetClass(key);
     state.notes.delete(key);
     await refresh();
+    // The button pressed is gone, so focus stays on the class it was about.
+    const row = document.querySelector(`#class-rows tr[data-key="${CSS.escape(key)}"]`);
+    const next = (row && row.querySelector("button")) || $("add-open");
+    next.focus();
+    $("announce").textContent = `${dom.labelOf(state, key)}: forgotten.`;
   }
 
   function moveTo(offset) {
@@ -233,10 +238,22 @@
   $("older").addEventListener("change", refresh);
   $("read-all").addEventListener("click", () => classes.readEveryClass(state, actions));
   $("read-on").addEventListener("click", () => classes.readEveryClass(state, actions, true));
-  $("cancel").addEventListener("click", () => state.run && state.run.abort());
+  $("cancel").addEventListener("click", () => {
+    if (!state.run) return;
+    state.run.abort();
+    // A class already being read finishes first.
+    $("readbar-text").textContent = "Cancelling.";
+  });
   $("ask").addEventListener("submit", (event) => {
     event.preventDefault();
     sheets.ask(state, sessionId);
+  });
+  // A tab left open goes stale. Loading again redraws the week and the table
+  // and leaves what is typed, an open sheet and the week shown as they are.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !state.data) return;
+    const day = globalThis.SyllabusAI.timeline.localDay(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (model.isStale(state.loadedAt, state.data.timeline.today, Date.now(), day)) refresh();
   });
   window.addEventListener("online", () => refresh());
   window.addEventListener("offline", () => state.data && renderProblems());

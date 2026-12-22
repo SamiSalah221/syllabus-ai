@@ -129,7 +129,29 @@
     return out;
   }
 
-  const isDone = (item) => item.status === "done" || item.status === "late";
+  const isTurnedIn = (item) => item.status === "done" || item.status === "late";
+  // Nothing left to do: handed in, or Canvas has settled it without that.
+  const isDone = (item) => isTurnedIn(item) || item.status === "excused" || item.status === "graded";
+
+  const STALE_MS = 5 * 60000;
+
+  // Whether a page that has been sitting open needs loading again.
+  const isStale = (loadedAt, loadedDay, now, day) => day !== loadedDay || now - loadedAt > STALE_MS;
+
+  // The week shown is counted from this one. When a new week has begun since it
+  // was chosen, the count moves so the same days stay on screen.
+  function keptOffset(offset, oldToday, today) {
+    if (offset === 0) return 0;
+    return offset - Math.round((dayNumber(mondayOf(today)) - dayNumber(mondayOf(oldToday))) / 7);
+  }
+
+  // The words under the week title. saved: a Canvas could not be asked, so what
+  // was kept is all there is. partial: one class did not answer.
+  function headline(left, offset, { saved = false, partial = false } = {}) {
+    const from = saved ? " from what was saved" : partial ? " in the classes that could be checked" : "";
+    if (left === 0) return `Nothing left to do ${offset === 0 ? "this" : "that"} week${from}.`;
+    return `${plural(left, "thing")} left${from}.`;
+  }
 
   // One week spread: two weeks of days, what is after them, and the counts.
   function weekModel(timeline, offset, classCount) {
@@ -176,7 +198,7 @@
       left: shown.filter(
         (item) => !item.owed && !isDone(item) && kindOf(item.title) !== "No class" && !isPast(item)
       ).length,
-      turnedIn: shown.filter(isDone).length,
+      turnedIn: shown.filter(isTurnedIn).length,
       nextCount: second.reduce((sum, day) => sum + day.items.length, 0),
     };
   }
@@ -218,6 +240,9 @@
     kindOf,
     mergeShared,
     isDone,
+    isStale,
+    keptOffset,
+    headline,
     weekModel,
     daysLate,
     termName,
