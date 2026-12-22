@@ -822,6 +822,8 @@ def review(context, admin, dashboard, stub, canvas, shots) -> None:
     panel.click('[data-tab="facts"]')
     expect(panel.locator("#syllabusai-facts")).not_to_contain_text("Loading")
     panel.wait_for_timeout(500)
+    band = panel.evaluate("() => document.getElementById('syllabusai-status').offsetHeight")
+    check(band == 0, "a class read before opens with no empty status strip")
     kept = record(admin, "course_localhost_310")
     check(kept["syllabusText"] == "Read by the page.", "the panel keeps what the page wrote")
     admin.evaluate("() => chrome.storage.local.remove('course_localhost_310')")

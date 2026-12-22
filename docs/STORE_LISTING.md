@@ -116,6 +116,15 @@ signed in to. Most Canvas instances are served from instructure.com subdomains, 
 canvas.asu.edu is a large one that is not.
 ```
 
+`https://*.inscloudgate.net/*`, `https://*.instructuremedia.com/*` and
+`https://instructure-uploads.s3.amazonaws.com/*`
+
+```
+Canvas keeps attached files on these servers. When a syllabus is a PDF or Word file,
+the download link on the course page redirects to one of them, and the extension needs
+access to read the file. It requests only files attached to the user's own courses.
+```
+
 Optional host permission, `https://*/*`
 
 ```
@@ -170,18 +179,16 @@ a rejection.
 | Asset | Size | Status |
 |---|---|---|
 | Icon | 128x128 | Already in `extension/icons/icon128.png` |
-| Screenshot, chat | 1280x800 | `docs/store/screenshot-chat-1280x800.png` |
-| Screenshot, course facts | 1280x800 | `docs/store/screenshot-facts-1280x800.png` |
+| 1. All classes, one week | 1280x800 | `docs/store/week-1280x800.png` |
+| 2. One question, every class | 1280x800 | `docs/store/answer-1280x800.png` |
+| 3. Grade calculator | 1280x800 | `docs/store/whatif-1280x800.png` |
+| 4. Panel, chat | 1280x800 | `docs/store/panel-chat-1280x800.png` |
+| 5. Panel, course facts | 1280x800 | `docs/store/panel-facts-1280x800.png` |
 | Small promo tile | 440x280 | Optional, improves placement |
 
-Both screenshots are ready to upload as they are. They were taken against
-`scripts/mock_canvas.py`, which is shaped like Canvas but is not Canvas, so nothing
-in them is a real course or a real person.
-
-Retaking them on a real ASU course would be better, because the page behind the panel
-would be genuine. The flow is: start the extension unpacked, open a course, ask
-"When is the midterm and what is it worth?", expand the sources, then the Course facts
-tab. A 1280x800 window frames it the way these do.
+Upload them in this order. They are the real extension running on invented classes, so
+nothing in them is a real course or a real person. Make them again after any change to
+a screen with `python scripts/store_screenshots.py`.
 
 ## Before submitting
 
